@@ -1,0 +1,19 @@
+name: probe-dex
+on:
+  push:
+    branches: [claude/project-thread-s90sgh]
+    paths: [.github/workflows/probe-dex.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in "dex-ids" "dex-ids/25" "dexIds/25" "cards?dexId=25" "cards?dexId=eq:25" "cards?name=pikachu" "cards/swsh4-188" "pokemon" ; do
+            body=$(curl -s -w ' HTTP%{http_code}' "https://api.tcgdex.net/v2/en/$u")
+            n=$(echo "$body" | head -c 300 | tr '\n' ' ' | tr -d '%')
+            cnt=$(echo "${body% HTTP*}" | python3 -c 'import sys,json
+try:
+  j=json.load(sys.stdin); print(len(j) if isinstance(j,list) else (len(j.get("cards",[])) if isinstance(j,dict) else "?"))
+except Exception as e: print("err")')
+            echo "::notice title=$u::count=$cnt ${n}"
+          done
