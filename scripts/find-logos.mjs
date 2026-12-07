@@ -10,7 +10,10 @@ const series = await j(`${API}/series`);
 const sets = [];
 for (const s of series) { const d = await j(`${API}/series/${encodeURIComponent(s.id)}`).catch(() => null); for (const x of d?.sets || []) sets.push({ ...x, serie: s.name }); }
 console.log(`${sets.length} sets`);
-const alt = (await j('https://api.pokemontcg.io/v2/sets?select=id,name,series,releaseDate,images&pageSize=250')).data;
+let alt = null;
+for (let i = 0; i < 3 && !alt; i++) alt = await j('https://api.pokemontcg.io/v2/sets?select=id,name,series,releaseDate,images&pageSize=250').then(x => x.data).catch(e => { console.log('API retry', e.message); return null; });
+if (!alt) alt = await j('https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/sets/en.json');
+console.log(`${alt.length} sets in the second source`);
 const byName = new Map(); for (const a of alt) { const k = norm(a.name); if (!byName.has(k)) byName.set(k, []); byName.get(k).push(a); }
 const report = [];
 for (const s of sets) {
