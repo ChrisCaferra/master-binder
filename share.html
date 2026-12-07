@@ -121,7 +121,7 @@ h1{font:800 clamp(26px,7.5vw,40px)/1.08 var(--display);letter-spacing:-.03em;mar
   app.innerHTML = `
     <section class="hero">
       <span class="kicker">Master Binder</span>
-      ${kind === 'set' && d.set?.logo ? `<img class="slogo" src="${esc(d.set.logo)}.webp" alt="" onerror="this.remove()">` : ''}
+      ${kind === 'set' && (d.set?.logoSrc || d.set?.logo) ? `<img class="slogo" src="${esc(d.set.logoSrc || d.set.logo + '.webp')}" alt="" onerror="this.remove()">` : ''}
       <h1>${head}</h1>
       <p class="sub">${kind === 'set' && d.set?.serie ? esc(d.set.serie) + ' · ' : ''}${updated ? 'Updated ' + esc(updated) : ''}</p>
       <div class="stats">${stats}</div>
