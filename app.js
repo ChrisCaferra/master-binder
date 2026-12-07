@@ -306,7 +306,15 @@ async function viewSets(tok) {
 }
 
 /* ---------- set view ---------- */
-const setUI = { filter: 'all', sort: 'num', q: '' };
+const VIEWS = ['2', '3', '4', 'list'];
+const setUI = { filter: 'all', sort: 'num', q: '', view: (() => { try { const v = localStorage.getItem('mb-view'); return VIEWS.includes(v) ? v : '2'; } catch { return '2'; } })() };
+const VIEW_ICONS = {
+  '2': '<rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/>',
+  '3': '<rect x="2" y="5" width="5" height="14" rx="1.2"/><rect x="9.5" y="5" width="5" height="14" rx="1.2"/><rect x="17" y="5" width="5" height="14" rx="1.2"/>',
+  '4': '<rect x="1.5" y="6" width="4" height="12" rx="1"/><rect x="7.2" y="6" width="4" height="12" rx="1"/><rect x="12.9" y="6" width="4" height="12" rx="1"/><rect x="18.6" y="6" width="4" height="12" rx="1"/>',
+  list: '<rect x="2" y="4" width="5" height="7" rx="1"/><rect x="2" y="13" width="5" height="7" rx="1"/><path d="M10 6.5h12M10 9h8M10 15.5h12M10 18h8" stroke="currentColor" stroke-width="1.6" fill="none"/>',
+};
+const VIEW_NAMES = { '2': '2 per row', '3': '3 per row', '4': '4 per row', list: 'List' };
 const FILTERS = [
   ['all', 'All', () => true],
   ['none', "Don't have", r => !r.ownedAny],
@@ -315,6 +323,9 @@ const FILTERS = [
 ];
 const EMPTY = { all: 'No cards in this set yet.', none: "You've got at least one version of every card. Nice.", partial: 'No half-finished cards.', done: 'No cards complete yet. Tap a version under a card to mark it owned.' };
 // short, readable names for the version buttons under each card
+function vShort(v) {
+  return { normal: 'Norm', holo: 'Holo', reverse: 'Rev', firstEdition: '1st', wPromo: 'Promo' }[v.key] || vName(v).replace('…', '').slice(0, 4);
+}
 function vName(v) {
   const base = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse', firstEdition: '1st Ed', wPromo: 'W Promo' }[v.key];
   if (base) return base;
@@ -350,7 +361,8 @@ async function viewSet(id, tok) {
       <div class="chips" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button class="chip" data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
     </div>
     <div class="sortrow" id="tools2"><label class="sortlbl">Sort by <select class="chip" id="sort"><option value="num">Card number</option><option value="price">Price, high to low</option><option value="name">Name, A to Z</option></select></label><button class="chip" id="more">Set options</button></div>
-    <div class="grid" id="grid"></div>`;
+    <div class="optrow"><span class="sortlbl">Layout</span><div class="viewseg" role="group" aria-label="Layout">${VIEWS.map(v => `<button data-view="${v}" aria-label="${VIEW_NAMES[v]}" title="${VIEW_NAMES[v]}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[v]}</svg></button>`).join('')}</div></div>
+    <div class="grid v${setUI.view}" id="grid"></div>`;
 
   let model;
   const draw = () => {
@@ -360,6 +372,8 @@ async function viewSet(id, tok) {
       <div class="m"><span class="lbl">Base set</span><b>${bp >= 100 ? '100%' : Math.floor(bp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
       <div class="m"><span class="lbl">Master set</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
       <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    $('#grid').className = 'grid v' + setUI.view;
+    for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === setUI.view);
     for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === setUI.filter); b.querySelector('.cnt').textContent = ' ' + model.rows.filter(fn).length; }
     const q = normName(setUI.q), qn = normNum(setUI.q);
     // a search looks through the whole set, whatever filter is on
@@ -376,6 +390,12 @@ async function viewSet(id, tok) {
   view.addEventListener('click', e => {
     const f = e.target.closest('[data-f]'); if (f) { setUI.filter = f.dataset.f; draw(); }
     if (e.target.id === 'more') setMenu(set, () => model, draw);
+    const vb = e.target.closest('[data-view]');
+    if (vb && vb.dataset.view !== setUI.view) {
+      setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {}
+      draw();
+      if (setUI.view === '4' && !S.seen?.view4) { (S.seen ||= {}).view4 = 1; save(); toast('4 per row is for browsing. Tap a card to change its versions.'); }
+    }
   });
   let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); }, 150); });
   $('#sort').addEventListener('change', e => { setUI.sort = e.target.value; draw(); });
@@ -408,8 +428,9 @@ function cardTile(r) {
   const badge = r.ownedAll ? '<span class="st done" title="Every version owned">✓ All</span>' : r.ownedAny ? `<span class="st" title="${have} of ${vrows.length} versions owned">${have}/${vrows.length}</span>` : '';
   return `<div class="tile ${cls}">
     <button class="art ${r.ownedAny ? 'foil' : ''}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
-    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span></div>
-    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(v.label)}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${v.q ? '✓ ' : ''}${esc(vName(v))}${v.q > 1 ? ' ×' + v.q : ''}</button>`).join('')}</div>
+    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
+    <div class="dots" aria-hidden="true">${vrows.map(v => `<i class="${v.q ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(v.label)}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}"><span class="lf">${v.q ? '✓ ' : ''}${esc(vName(v))}${v.q > 1 ? ' ×' + v.q : ''}</span><span class="ls">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</span></button>`).join('')}</div>
   </div>`;
 }
 
