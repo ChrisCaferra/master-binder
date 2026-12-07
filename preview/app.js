@@ -677,6 +677,22 @@ async function viewMon(n, tok) {
   }
 }
 
+// segmented tabs: one foil-edged pill sits under the active option and slides when it changes
+function placeThumbs() {
+  document.querySelectorAll('.fseg,.segtabs,.pc-ranges,.pc-vtabs').forEach(track => {
+    const on = track.querySelector(':scope>[aria-pressed=true],:scope>[aria-selected=true]');
+    let th = track.querySelector(':scope>.seg-thumb');
+    if (!on || !on.offsetWidth) { if (!on) { th?.remove(); track.classList.remove('has-thumb'); } return; }
+    const fresh = !th;
+    if (fresh) { th = document.createElement('i'); th.className = 'seg-thumb instant'; th.setAttribute('aria-hidden', 'true'); track.prepend(th); }
+    th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft}px)`;
+    track.classList.add('has-thumb');
+    if (fresh) requestAnimationFrame(() => requestAnimationFrame(() => th.classList.remove('instant')));
+  });
+}
+{ let q = 0; const kick = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; placeThumbs(); }); };
+  new MutationObserver(kick).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'hidden'] });
+  addEventListener('resize', kick); document.fonts?.ready.then(kick); }
 /* ---------- routing ---------- */
 let routeToken = 0;
 function route() {

@@ -373,7 +373,7 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .monrow .mthumb{width:34px;height:47px;flex:none;border-radius:4px;overflow:hidden;background:#1a1b23}
 .monrow .mthumb img{width:100%;height:100%;object-fit:cover;display:block}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
-.chip{padding:9px 14px;border-radius:99px;font:600 13.5px "Inter";border:1.5px solid transparent;background:linear-gradient(#14151c,#14151c) padding-box,var(--foil) border-box}
+.chip{padding:9px 16px;border-radius:99px;font:600 13.5px "Inter";border:1px solid var(--edge);background:var(--glass2);color:#dcdde6}
 .shero .followbtn{font:700 13px "Inter";padding:0 15px;color:var(--ink);cursor:pointer}
 .shero .followbtn[aria-pressed=true]{background:rgba(255,255,255,.92);color:#0a0b10;border-color:transparent}
 .tile .sn{margin-top:2px;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -383,3 +383,54 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .monlinks{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
 .monlinks a{display:inline-flex;gap:6px;align-items:center;padding:7px 12px;border-radius:99px;background:var(--glass2);font:600 13px "Inter"}
 .monlinks a span{opacity:.6}
+
+/* ---------- shape and tabs pass: every control is a pill, every square button a circle ---------- */
+/* segmented tabs: a dark track with a raised, foil-edged pill that slides to the active option */
+.fseg,.segtabs,.pc-ranges,.pc-vtabs,.viewseg{position:relative;isolation:isolate;border-radius:99px;padding:4px;background:rgba(255,255,255,.045);box-shadow:inset 0 1px 2px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.05)}
+.fseg button,.segtabs a,.pc-ranges button,.pc-vtabs button,.viewseg button{position:relative;z-index:1;border-radius:99px;color:var(--dim);transition:color .25s}
+.fseg button:hover,.segtabs a:hover,.pc-ranges button:hover,.pc-vtabs button:hover{color:#d5d6e0}
+.fseg button[aria-pressed=true],.segtabs a[aria-selected=true],.pc-ranges button[aria-pressed=true],.pc-vtabs button[aria-pressed=true],.viewseg button[aria-pressed=true]{color:#fff;
+  background:linear-gradient(180deg,#2a2b38,#1d1e28) padding-box,var(--foil) border-box;border:1.5px solid transparent;box-shadow:0 4px 14px rgba(0,0,0,.45),0 0 16px rgba(122,252,255,.08)}
+.fseg button,.segtabs a,.pc-ranges button,.pc-vtabs button,.viewseg button{border:1.5px solid transparent;box-sizing:border-box}
+/* once the sliding pill is in place, it draws the highlight instead of the button */
+.has-thumb>[aria-pressed=true],.has-thumb>[aria-selected=true]{background:none!important;box-shadow:none!important}
+.seg-thumb{position:absolute;z-index:0;top:4px;bottom:4px;left:0;border-radius:99px;pointer-events:none;
+  background:linear-gradient(180deg,#2a2b38,#1d1e28) padding-box,var(--foil) border-box;border:1.5px solid transparent;
+  box-shadow:0 4px 14px rgba(0,0,0,.45),0 0 18px rgba(122,252,255,.10);transition:transform .32s cubic-bezier(.3,.9,.3,1),width .32s cubic-bezier(.3,.9,.3,1)}
+.seg-thumb.instant{transition:none}
+@media (prefers-reduced-motion:reduce){.seg-thumb{transition:none}}
+.fseg .cnt{opacity:.7}
+.fseg button[aria-pressed=true] .cnt{opacity:1;color:var(--cyan)}
+.fseg{margin:12px 0 16px}
+.fseg button{min-height:40px}
+.segtabs a{min-height:42px}
+.pc-ranges button{height:34px;line-height:31px}
+.pc-vtabs{gap:2px}
+.pc-vtabs button{min-width:38px;height:32px}
+.chip[aria-pressed=true]{background:linear-gradient(180deg,#2a2b38,#1d1e28) padding-box,var(--foil) border-box;border:1.5px solid transparent;color:#fff}
+.shero .followbtn[aria-pressed=true]{background:linear-gradient(rgba(14,15,20,.85),rgba(14,15,20,.85)) padding-box,var(--foil) border-box;border:1.5px solid transparent;color:var(--cyan)}
+
+/* bottom tab bar: the active tab gets a foil-edged pill behind its icon */
+.tabbar a{gap:4px}
+.tabbar svg{width:58px;height:32px;padding:4px 17px;border-radius:99px;border:1.5px solid transparent;transition:background .25s}
+.tabbar a.on span{border-bottom:0;padding-bottom:0}
+.tabbar a.on svg{filter:none;stroke:#fff;background:linear-gradient(180deg,#16262c,#1f1724) padding-box,var(--foil) border-box}
+.tabbar a.on{color:#fff}
+
+/* pills and circles */
+.field,.find,.form input[type=text],.form input[type=number],.form input[type=email],.form select,.vr input,
+.wantp input,.wantp select,.ovgrid input,.ovgrid select,.shname input,select.chip{border-radius:99px}
+.form input[type=text],.form input[type=number],.form input[type=email],.form select,.vr input,.wantp input,.wantp select,.ovgrid input,.ovgrid select,.shname input{padding-left:16px;padding-right:16px}
+textarea.out{border-radius:20px;padding:12px 16px}
+.iconbtn,.bv-back,.shero .back,.sheet-x,.step button{border-radius:50%}
+.pip,.ph,.grade,.tile .no,.tile .st,.v3 .tile .no,.v3 .tile .st,.bv-no,.bv-q,.toast,.toast .undo{border-radius:99px}
+.tile .no,.tile .st{padding:3px 8px}
+.alertbar,.mover,.wrow,.shlist li{border-radius:99px}
+.alertbar{padding:12px 22px}
+.mover,.wrow{padding:8px 18px 8px 10px}
+.mover .mthumb,.wrow .mthumb{border-radius:6px}
+.setrow{border-radius:99px;padding:12px 22px 12px 12px}
+.monrow .mthumb{border-radius:6px}
+.shlink{border-radius:22px;padding:12px 18px}
+.form input[type=email]{min-height:46px;border:1px solid var(--edge);background:#13141a;font-size:16px;color:var(--ink)}
+.fseg.bv-seg{margin:0}
