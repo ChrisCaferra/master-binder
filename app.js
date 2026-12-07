@@ -32,7 +32,7 @@ function toast(msg, undo, label = 'Undo', ms) {
 
 /* ---------- collection store (localStorage) ---------- */
 const KEY = 'mb.collection.v1';
-function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, want: {}, paid: {}, myShares: [], settings: { source: 'tcgplayer', fxOverride: null } }; }
+function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, want: {}, paid: {}, myShares: [], mons: {}, settings: { source: 'tcgplayer', fxOverride: null } }; }
 let S = blankStore();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
 S.settings = Object.assign(blankStore().settings, S.settings || {});
@@ -286,7 +286,7 @@ function computeSet(set, details, fx) {
   let baseOwned = 0, baseTotal = 0, mOwned = 0, mTotal = 0, value = 0, missingValue = 0;
   const rows = set.cards.map(c => {
     const d = details[c.id];
-    const vs = variantsFor(c.id, d, set.id);
+    const vs = variantsFor(c.id, d, c.setId || set.id);
     let ownedAny = false, ownedAll = true, best = null, ownedBest = null;
     const vrows = vs.map(v => {
       const q = qty(c.id, v.key), pr = priceFor(c.id, v.key, d, fx);
@@ -515,6 +515,158 @@ async function viewSetBinder(id, tok) {
 
 // fill missing set logos from the second source whenever a screen renders
 { let t; new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => fillAltLogos(view), 120); }).observe(view, { childList: true, subtree: true }); }
+/* ---------- collect by Pokémon: every card of one Pokémon, across every set ---------- */
+// names come from the bundled Pokédex list; cards come from the card database's Pokédex index (dex-ids/<n>)
+let dexNames = null;
+async function getDex() { if (!dexNames) { try { dexNames = await cached('dexnames:v1', 'pokedex.json', 30 * DAY); } catch { dexNames = []; } } return dexNames; }
+const dexName = n => dexNames?.[n - 1] || `Pokémon #${n}`;
+const dexNo = n => '#' + String(n).padStart(4, '0');
+const getMon = (n, force) => cached('mon:' + n, `${API}/dex-ids/${n}`, TTL.set, { force });
+const POPULAR = [25, 6, 133, 197, 94, 151, 384, 249, 448, 150, 143, 700];
+const MONSUM = 'mb-monsum';
+const monSums = () => { try { return JSON.parse(localStorage.getItem(MONSUM)) || {}; } catch { return {}; } };
+function saveMonSum(n, s) { const all = monSums(); all[n] = s; try { localStorage.setItem(MONSUM, JSON.stringify(all)); } catch {} }
+// every set in release order (oldest first), so a Pokémon's cards read like its history
+async function setIndex() {
+  const series = await getSeriesFull(); const idx = {}; let o = 0;
+  [...series].reverse().forEach(s => (s.sets || []).forEach(x => { idx[x.id] = { o: o++, name: x.name, serie: s.name }; }));
+  return idx;
+}
+const cardSetId = c => c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -(c.localId.length + 1)) : setOf(c.id);
+const isFollowed = n => !!S.mons?.[n];
+const monTabs = on => `<div class="segtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a></div>`;
+function monRow(n, sum) {
+  const p = sum?.cards?.[1] ? pct(sum.cards[0], sum.cards[1]) : 0;
+  return `<a class="setrow monrow" href="#/mon/${n}">
+    ${sum?.cards ? ring(p) : `<span class="dexno num">${dexNo(n)}</span>`}
+    <div class="tx"><h3>${esc(dexName(n))}</h3><p class="num">${sum?.cards ? `${sum.cards[0]} of ${sum.cards[1]} cards` : sum?.total ? `${sum.total} cards` : dexNo(n)}</p></div>
+    ${sum?.img ? `<span class="mthumb">${artImg(sum.img, 'low')}</span>` : ''}${sum?.value ? `<span class="val num">${aud(sum.value)}</span>` : ''}</a>`;
+}
+async function viewMons(tok) {
+  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('mons')}
+    <input class="field" id="q" type="search" placeholder="Find a Pokémon, e.g. Gengar or 94" autocomplete="off" aria-label="Find a Pokémon by name or Pokédex number">
+    <div id="monlist"><p class="loading">Loading Pokédex…</p></div>`;
+  const dex = await getDex();
+  if (tok !== routeToken) return;
+  const sums = monSums(), box = $('#monlist');
+  const followed = Object.keys(S.mons || {}).map(Number).sort((a, b) => (S.mons[b].t || 0) - (S.mons[a].t || 0));
+  const render = raw => {
+    const q = normName(raw), qn = /^#?\d+$/.test(raw.trim()) ? parseInt(raw.replace('#', ''), 10) : null;
+    if (!q) {
+      box.innerHTML = `${followed.length ? `<div class="sec"><h2>Collecting</h2><span class="small">${followed.length}</span></div>${followed.map(n => monRow(n, sums[n])).join('')}` : `<div class="hint"><div><b>Collect one Pokémon</b><br>Pick a Pokémon to see every card it has ever had, across every set and promo, oldest first. Tick what you own just like in a set.</div></div>`}
+        <div class="sec" style="margin-top:22px"><h2>Popular picks</h2></div>
+        <div class="chips">${POPULAR.filter(n => !isFollowed(n)).map(n => `<a class="chip" href="#/mon/${n}">${esc(dexName(n))}</a>`).join('')}</div>`;
+      return;
+    }
+    const hits = [];
+    dex.forEach((name, i) => { const n = i + 1, nn = normName(name); if (qn === n || nn.includes(q)) hits.push([qn === n ? -1 : nn.startsWith(q) ? 0 : 1, n]); });
+    hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    box.innerHTML = hits.length ? hits.slice(0, 40).map(([, n]) => monRow(n, sums[n])).join('') : '<div class="empty" style="margin-top:20px">No Pokémon match that.</div>';
+  };
+  render('');
+  $('#q').addEventListener('input', e => render(e.target.value));
+}
+const monUI = { filter: 'all', sort: 'old', q: '' };
+async function viewMon(n, tok) {
+  n = parseInt(n, 10);
+  if (!(n > 0)) { location.hash = '#/mons'; return; }
+  view.innerHTML = '<p class="loading">Finding every card…</p>';
+  const [mon, idx, fx] = await Promise.all([getMon(n), setIndex(), getFx(), getDex()]);
+  if (tok !== routeToken) return;
+  const name = dexName(n);
+  // the card database also lists TCG Pocket (digital) cards here: keep only sets we show
+  const cards = (mon.cards || []).map(c => { const sid = cardSetId(c), si = idx[sid]; return si ? { ...c, setId: sid, setName: si.name, o: si.o } : null; }).filter(Boolean);
+  const nsets = new Set(cards.map(c => c.setId)).size;
+  const pseudo = { id: 'mon-' + n, name, cards, cardCount: { official: 0, total: cards.length } };
+  const details = {};
+  await Promise.all(cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
+  if (tok !== routeToken) return;
+  const stale = cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
+  const hero = monSums()[n]?.img || [...cards].reverse().find(c => c.image)?.image;
+  monUI.q = '';
+  const followBtn = () => `<button class="binderbtn followbtn" id="follow" aria-pressed="${isFollowed(n)}">${isFollowed(n) ? '✓ Collecting' : '+ Collect'}</button>`;
+  view.innerHTML = `
+    <header class="shero">
+      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
+      <a class="back" href="#/mons" aria-label="Back to Pokémon">‹</a>
+      ${followBtn()}
+      <p class="sub num">${dexNo(n)} · ${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p>
+      <h1 class="title">${esc(name)}</h1>
+    </header>
+    <div class="meters" id="meters"></div>
+    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
+    <div class="tools" id="tools">
+      <div class="toolrow">
+        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card or set" autocomplete="off" aria-label="Find a card by name, number or set"></div>
+        <button class="iconbtn" id="layout"></button>
+        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards"><option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Card name, A to Z</option></select></label>
+      </div>
+      <div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
+    </div>
+    <div class="grid v${setUI.view}" id="grid"></div>`;
+  if (!cards.length) { $('#tools').hidden = true; $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1">No cards for ${esc(name)} in the card database yet.</div>`; }
+  let model;
+  const order = (a, b) => a.c.o - b.c.o || (parseInt(a.c.localId, 10) || 0) - (parseInt(b.c.localId, 10) || 0) || String(a.c.localId).localeCompare(String(b.c.localId));
+  const draw = () => {
+    model = computeSet(pseudo, details, fx);
+    const cp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
+    $('#meters').innerHTML = `
+      <div class="m"><span class="lbl">Cards</span><b>${cp >= 100 ? '100%' : Math.floor(cp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${cp}%"></i></div></div>
+      <div class="m"><span class="lbl">Every version</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
+      <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    $('#grid').className = 'grid v' + setUI.view;
+    { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
+      lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
+      lb.dataset.view = next; lb.setAttribute('aria-label', `Layout: ${VIEW_NAMES[setUI.view]}. Tap for ${VIEW_NAMES[next]}`); lb.title = lb.getAttribute('aria-label'); }
+    for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === monUI.filter); b.querySelector('.cnt').textContent = model.rows.filter(fn).length; }
+    const q = normName(monUI.q), qn = normNum(monUI.q);
+    let rows = q ? model.rows : model.rows.filter(FILTERS.find(f => f[0] === monUI.filter)[2]);
+    if (q) rows = rows.filter(r => normName(r.c.name).includes(q) || normName(r.c.setName).includes(q) || (qn && normNum(r.c.localId) === qn));
+    rows = [...rows].sort(order);
+    if (monUI.sort === 'new') rows.reverse();
+    if (monUI.sort === 'price') rows.sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
+    if (monUI.sort === 'name') rows.sort((a, b) => a.c.name.localeCompare(b.c.name));
+    if (cards.length) $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(monUI.q)}”.` : EMPTY[monUI.filter]}</div>`;
+    const top = model.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b.ownedBest ?? -1) - (a.ownedBest ?? -1))[0];
+    if (isFollowed(n) || model.mOwned) saveMonSum(n, { cards: [model.baseOwned, model.baseTotal], vers: [model.mOwned, model.mTotal], value: model.value, total: cards.length, img: top?.c.image || hero || '', t: Date.now() });
+  };
+  draw();
+  $('#sort').value = monUI.sort;
+  view.addEventListener('click', e => {
+    if (tok !== routeToken) return;
+    const f = e.target.closest('[data-f]'); if (f) { monUI.filter = f.dataset.f; draw(); }
+    if (e.target.closest('#follow')) {
+      S.mons ||= {};
+      if (S.mons[n]) { delete S.mons[n]; toast(`Stopped collecting ${name}`); } else { S.mons[n] = { t: Date.now() }; toast(`Collecting ${name}. Find it under Sets, Pokémon.`); }
+      save(); $('#follow').outerHTML = followBtn(); draw();
+    }
+    const vb = e.target.closest('[data-view]');
+    if (vb && vb.dataset.view !== setUI.view) { setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {} draw(); toast(VIEW_NAMES[setUI.view]); }
+  });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { monUI.q = e.target.value.trim(); draw(); }, 150); });
+  $('#sort').addEventListener('change', e => { monUI.sort = e.target.value; draw(); });
+  $('#grid').addEventListener('click', e => {
+    const pip = e.target.closest('.pip');
+    if (pip) {
+      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, nm = pip.dataset.n;
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw();
+      toast(`${before ? 'Removed' : 'Added'} ${nm} · ${label}`, () => { setQty(cid, v, before); draw(); });
+      return;
+    }
+    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, null, details, fx, draw);
+  });
+  if (stale.length) {
+    let last = 0;
+    await pool(stale, 6, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
+      if (tok !== routeToken) return;
+      $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
+      $('#progbar').style.width = pct(done, total) + '%';
+      if (Date.now() - last > 800 || done === total) { last = Date.now(); draw(); }
+    });
+    if (tok === routeToken) { $('#prog').hidden = true; draw(); }
+  }
+}
+
 /* ---------- routing ---------- */
 let routeToken = 0;
 function route() {
@@ -526,12 +678,12 @@ function route() {
   }
   const h = location.hash.replace(/^#\/?/, '');
   const [p, a] = h.split('/');
-  const tab = p === 'set' || p === 'binder' ? 'sets' : (p || 'home');
+  const tab = ['set', 'binder', 'mons', 'mon'].includes(p) ? 'sets' : (p || 'home');
   document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
   closeSheet();
   const tok = ++routeToken;
   window.scrollTo(0, 0);
-  const r = p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
+  const r = p === 'mon' && a ? viewMon(decodeURIComponent(a), tok) : p === 'mons' ? viewMons(tok) : p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
   Promise.resolve(r).catch(e => { if (tok === routeToken) view.innerHTML = `<div class="empty">Couldn't load that. ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; });
 }
 addEventListener('hashchange', route);
@@ -546,7 +698,9 @@ async function viewBinder(tok) {
   const done = sums.filter(([, s]) => s.master?.[1] && s.master[0] >= s.master[1]).length;
   if (sums.length) { S.history = pushPoint(S.history || [], totalValue, 400); save(); }
   const wk = deltaSince(S.history, 7);
+  const monIds = Object.keys(S.mons || {}).map(Number).sort((a, b) => (S.mons[b].t || 0) - (S.mons[a].t || 0));
   const fx = await getFx();
+  if (monIds.length) await getDex();
   if (tok !== routeToken) return;
   const top = sums.flatMap(([, s]) => s.top || []).sort((a, b) => (b.aud ?? -1) - (a.aud ?? -1)).slice(0, 5);
   const order = [3, 1, 0, 2, 4]; // best card in the middle
@@ -569,6 +723,7 @@ async function viewBinder(tok) {
     ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
     ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
       ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
+    ${monIds.length ? `<div class="sec" style="margin-top:28px"><h2>Your Pokémon</h2><a href="#/mons">All Pokémon</a></div>${monIds.map(n => monRow(n, monSums()[n])).join('')}` : ''}
     <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
   fillHomeExtras(fx, tok);
   if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
@@ -603,7 +758,7 @@ function setRow(id, name, logo, sum, count) {
 
 /* ---------- all sets ---------- */
 async function viewSets(tok) {
-  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>
+  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('sets')}
     <input class="field" id="q" type="search" placeholder="Find a set, e.g. Surging Sparks" autocomplete="off" aria-label="Find a set">
     <div id="serieslist"><p class="loading">Loading sets…</p></div>`;
   const series = await getSeriesFull();
@@ -754,6 +909,7 @@ function cardTile(r) {
   return `<div class="tile ${cls}">
     <button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
     <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
+    ${c.setName ? `<div class="sn" title="${esc(c.setName)} #${esc(c.localId)}">${esc(c.setName)} · #${esc(c.localId)}</div>` : ''}
     <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
   </div>`;
 }
@@ -770,6 +926,7 @@ async function openCard(cardId, set, details, fx, redraw) {
   let d = details?.[cardId];
   if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
   fx = fx || await getFx();
+  if (d?.dexId?.length) await getDex();
   const setId = set?.id || d?.set?.id || cardId.replace(/-[^-]+$/, '');
   const brief = set?.cards.find(c => c.id === cardId) || d || { id: cardId, name: cardId };
   const pc = { v: null, range: '3M' };
@@ -784,6 +941,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
       <div class="cs-title"><h2 id="sheet-title">${esc(brief.name)}</h2><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ Wanted' : '♡ Want'}</button></div>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
+      ${d?.dexId?.length ? `<div class="monlinks">${d.dexId.filter(n => location.hash !== '#/mon/' + n).map(n => `<a href="#/mon/${n}">Every ${esc(dexName(n))} card<span aria-hidden="true">›</span></a>`).join('')}</div>` : ''}
       ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
         <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
         <div class="wr"><label>Alert under<span class="pfx"><input type="number" inputmode="decimal" step="0.01" min="0" data-wt value="${esc(w.target ?? '')}" placeholder="AUD"></span></label>
@@ -1096,7 +1254,7 @@ const cloud = (() => {
 
   // only the parts that matter decide whether two copies differ; caches and history don't
   const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
-  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {}, w: d.want || {}, pd: d.paid || {}, sh: d.myShares || [] }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
+  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {}, w: d.want || {}, pd: d.paid || {}, sh: d.myShares || [], ...(Object.keys(d.mons || {}).length ? { mo: d.mons } : {}) }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
   const snapshot = () => { const { summaries, ...rest } = S; return rest; };
   const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length;
 
@@ -1162,6 +1320,7 @@ const cloud = (() => {
     out.names = { ...(b.names || {}), ...(a.names || {}) };
     out.want = { ...(b.want || {}), ...(a.want || {}) };
     out.paid = { ...(b.paid || {}), ...(a.paid || {}) };
+    out.mons = { ...(b.mons || {}), ...(a.mons || {}) };
     out.myShares = [...(a.myShares || []), ...(b.myShares || []).filter(x => !(a.myShares || []).some(y => y.id === x.id))];
     const pk = u => [u.setName, u.num, u.name, u.vari].join('|'), seen = new Set();
     out.pending = [...(a.pending || []), ...(b.pending || [])].filter(u => !seen.has(pk(u)) && seen.add(pk(u)));
