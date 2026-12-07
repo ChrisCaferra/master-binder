@@ -15,7 +15,7 @@ LAYOUT: phone first. Bottom tab bar, content in one column, card grid 3 across o
 }
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-html{-webkit-text-size-adjust:100%;background:var(--bg)}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;background:var(--bg);overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Inter",system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;
   padding-bottom:calc(var(--tab) + env(safe-area-inset-bottom) + 16px);-webkit-tap-highlight-color:transparent}
 a{color:inherit;text-decoration:none}
@@ -55,7 +55,8 @@ h1,h2,h3{margin:0}
 .value .row b{font:700 14px var(--display);color:var(--ink)}
 .spark{display:block;width:100%;height:44px;margin-top:10px}
 
-.fan{position:relative;height:clamp(220px,66vw,300px);margin:6px 0 0}
+/* full-bleed and clipped sideways: the tilted outer cards used to poke past the screen edge, widening the page so phones zoomed to fit */
+.fan{position:relative;height:clamp(220px,66vw,300px);margin:6px -20px 0;overflow-x:clip;overflow-y:visible}
 .fan a{position:absolute;left:50%;top:20px;width:clamp(104px,33vw,150px);transform-origin:50% 110%;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
 .fan .cap{position:absolute;left:-30px;right:-30px;top:calc(100% + 26px);text-align:center;font-size:12px;color:var(--mute);opacity:0}
 .fan .cap b{display:block;color:var(--ink);font:700 13px var(--display)}
