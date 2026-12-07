@@ -24,7 +24,11 @@ const slug = s => normName(s).replace(/ /g, '-');
 
 /* ---------- toast ---------- */
 let toastT;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(msg, undo) {
+  const t = $('#toast'); t.textContent = msg;
+  if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.className = 'undo'; b.onclick = () => { undo(); t.classList.remove('show'); }; t.append(b); }
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), undo ? 4500 : 2600);
+}
 
 /* ---------- collection store (localStorage) ---------- */
 const KEY = 'mb.collection.v1';
@@ -228,22 +232,24 @@ async function viewBinder(tok) {
   const top = sums.flatMap(([, s]) => s.top || []).sort((a, b) => (b.aud ?? -1) - (a.aud ?? -1)).slice(0, 5);
   const order = [3, 1, 0, 2, 4]; // best card in the middle
   const fanPos = [[-0.5, 0, 0], [-0.86, -8, 1], [-0.14, 8, 1], [-1.18, -15, 2], [0.18, 15, 2]];
-  const fan = top.length ? `<div class="fan">${order.map(i => top[i] && (() => { const [x, rot, depth] = fanPos[i]; return `<a href="#/set/${encodeURIComponent(top[i].id.replace(/-[^-]+$/, ''))}" class="${i === 0 ? 'mid' : ''}" style="transform:translateX(${x * 100}%) rotate(${rot}deg) translateY(${depth * 14}px);z-index:${5 - depth}"><span class="art foil ${i === 0 ? 'live' : ''}">${artImg(top[i].image, 'high', top[i].name)}</span><span class="cap"><b>${esc(top[i].name)}</b>${top[i].aud != null ? aud(top[i].aud) : ''}</span></a>`; })()).filter(Boolean).join('')}</div>`
+  const fan = top.length ? `<div class="fan">${order.map(i => top[i] && (() => { const [x, rot, depth] = fanPos[i]; return `<a href="#/set/${encodeURIComponent(top[i].id.replace(/-[^-]+$/, ''))}" data-card="${esc(top[i].id)}" aria-label="${esc(top[i].name)}, open details" class="${i === 0 ? 'mid' : ''}" style="transform:translateX(${x * 100}%) rotate(${rot}deg) translateY(${depth * 14}px);z-index:${5 - depth}"><span class="art foil ${i === 0 ? 'live' : ''}">${artImg(top[i].image, 'high', top[i].name)}</span><span class="cap"><b>${esc(top[i].name)}</b>${top[i].aud != null ? aud(top[i].aud) : ''}</span></a>`; })()).filter(Boolean).join('')}</div>`
     : `<div class="fan"><div class="fanempty"><div><b>Your best cards land here.</b><br><span class="small">Tick cards in a set or import from Collectr.</span><br><br><a class="btn pri" href="#/sets">Browse sets</a> <a class="btn" href="#/settings">Import</a></div></div></div>`;
   view.innerHTML = `
-    <div class="hdr"><h1 class="title">Binder</h1><div class="orb" aria-hidden="true"></div></div>
+    <div class="hdr"><h1 class="title">Binder</h1></div>
     <section class="value">
       <small>Collection value</small>
       <span class="big num">${aud(totalValue)}</span>
-      ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Tracking daily from here' : 'Start a set to see your value'}</span>`}
+      ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Daily change shows from tomorrow' : 'Mark cards in a set to see your value'}</span>`}
       ${sparkSVG((S.history || []).slice(-60))}
       <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
     </section>
+    ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
     ${fan}
     ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
-    ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Chasing</h2><a href="#/sets">All sets</a></div>
+    ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
       ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
     <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
+  view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
   // sets saved before the redesign have no top cards yet: fill them from cached data, then redraw once
   const missingTop = sums.filter(([, s]) => !s.top);
   if (missingTop.length && !viewBinder.filling) {
@@ -267,7 +273,7 @@ function setRow(id, name, logo, sum, count) {
   const logoEl = `<div class="logo">${logo ? `<img src="${esc(logoUrl(logo))}" alt="" loading="lazy" onerror="this.outerHTML='<span class=ph>${esc(id)}</span>'">` : `<span class="ph">${esc(id)}</span>`}</div>`;
   return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
     ${m ? ring(p) : logoEl}
-    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `${m[0]}/${m[1]} master · base ${b[0]}/${b[1]}` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
+    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
     ${m && sum.value ? `<span class="val num">${aud(sum.value)}</span>` : m ? logoEl : ''}</a>`;
 }
 
@@ -293,7 +299,21 @@ async function viewSets(tok) {
 }
 
 /* ---------- set view ---------- */
-const setUI = { filter: 'all', sort: 'num' };
+const setUI = { filter: 'all', sort: 'num', q: '' };
+const FILTERS = [
+  ['all', 'All', () => true],
+  ['none', "Don't have", r => !r.ownedAny],
+  ['partial', 'Missing versions', r => r.ownedAny && !r.ownedAll],
+  ['done', 'Complete', r => r.ownedAll],
+];
+const EMPTY = { all: 'No cards in this set yet.', none: "You've got at least one version of every card. Nice.", partial: 'No half-finished cards.', done: 'No cards complete yet. Tap a version under a card to mark it owned.' };
+// short, readable names for the version buttons under each card
+function vName(v) {
+  const base = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse', firstEdition: '1st Ed', wPromo: 'W Promo' }[v.key];
+  if (base) return base;
+  const s = v.label.replace(/\b(reverse holo|reverse|holo|holofoil)\b/gi, '').replace(/\s+/g, ' ').trim();
+  return s.length > 10 ? s.slice(0, 9) + '…' : s || v.label;
+}
 async function viewSet(id, tok) {
   view.innerHTML = '<p class="loading">Loading set…</p>';
   const [set, fx] = await Promise.all([getSet(id), getFx()]);
@@ -305,50 +325,61 @@ async function viewSet(id, tok) {
   const heroCard = S.summaries[set.id]?.top?.[0]?.image || set.cards.find(c => c.image && !isBase(c, set))?.image || set.cards.find(c => c.image)?.image;
   const rel = set.releaseDate ? new Date(set.releaseDate + 'T00:00').toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }) : '';
   const secret = (set.cardCount?.total ?? 0) - (set.cardCount?.official ?? 0);
+  setUI.q = '';
 
   view.innerHTML = `
     <header class="shero">
       <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
-      <a class="back" href="#/sets" aria-label="Back to sets">‹</a>
+      <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
       ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" onerror="this.remove()">` : ''}
-      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'}${secret > 0 ? ` + ${secret} secret` : ''}</p>
+      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
       <h1 class="title">${esc(set.name)}</h1>
     </header>
     <div class="meters" id="meters"></div>
-    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading variants and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
-    <div class="tools">
-      <button class="chip" data-f="all">All</button><button class="chip" data-f="missing">Missing</button><button class="chip" data-f="owned">Owned</button>
-      <select class="chip" id="sort" aria-label="Sort"><option value="num">By number</option><option value="price">By price</option><option value="name">By name</option></select>
-      <button class="chip" id="more">Set options</button>
+    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>How it works</b><br>Each card shows its versions underneath. Tap one to mark it owned, tap again to unmark. Tap the card itself for prices and more.<br><span class="small"><b>Base set</b> means one of every numbered card. <b>Master set</b> means every version, including reverse holos and secret rares.</span></div><button class="btn" id="hintok">Got it</button></div>`}
+    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
+    <div class="tools" id="tools">
+      <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card by name or number" autocomplete="off" aria-label="Find a card in this set"></div>
+      <div class="chips" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button class="chip" data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
     </div>
+    <div class="sortrow" id="tools2"><label class="sortlbl">Sort by <select class="chip" id="sort"><option value="num">Card number</option><option value="price">Price, high to low</option><option value="name">Name, A to Z</option></select></label><button class="chip" id="more">Set options</button></div>
     <div class="grid" id="grid"></div>`;
 
   let model;
   const draw = () => {
     model = computeSet(set, details, fx);
     const bp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
-    const missN = model.rows.filter(r => !r.ownedAll).length;
     $('#meters').innerHTML = `
-      <div class="m"><b>${bp >= 100 ? '100%' : Math.floor(bp) + '%'}</b><span>Base set</span><span class="num">${model.baseOwned}/${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
-      <div class="m"><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span>Master set</span><span class="num">${model.mOwned}/${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
-      <div class="m"><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span>Owned value</span><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
-    document.querySelectorAll('[data-f]').forEach(b => { b.setAttribute('aria-pressed', b.dataset.f === setUI.filter); if (b.dataset.f === 'missing') b.textContent = missN ? `Missing ${missN}` : 'Missing'; });
-    let rows = model.rows.filter(r => setUI.filter === 'all' || (setUI.filter === 'owned' ? r.ownedAny : !r.ownedAll));
+      <div class="m"><span class="lbl">Base set</span><b>${bp >= 100 ? '100%' : Math.floor(bp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
+      <div class="m"><span class="lbl">Master set</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
+      <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === setUI.filter); b.querySelector('.cnt').textContent = ' ' + model.rows.filter(fn).length; }
+    const q = normName(setUI.q), qn = normNum(setUI.q);
+    // a search looks through the whole set, whatever filter is on
+    let rows = q ? model.rows : model.rows.filter(FILTERS.find(f => f[0] === setUI.filter)[2]);
+    if (q) rows = rows.filter(r => normName(r.c.name).includes(q) || (qn && normNum(r.c.localId) === qn));
     if (setUI.sort === 'price') rows = [...rows].sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
     if (setUI.sort === 'name') rows = [...rows].sort((a, b) => a.c.name.localeCompare(b.c.name));
-    $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${setUI.filter === 'missing' ? '★ Nothing missing. Master set complete.' : 'No cards here yet.'}</div>`;
+    $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(setUI.q)}”.` : EMPTY[setUI.filter]}</div>`;
     if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
   };
   draw();
   $('#sort').value = setUI.sort;
-  view.querySelector('.tools').addEventListener('click', e => {
+  $('#hintok') && ($('#hintok').onclick = () => { (S.seen ||= {}).setHint = 1; save(); $('#hint').remove(); });
+  view.addEventListener('click', e => {
     const f = e.target.closest('[data-f]'); if (f) { setUI.filter = f.dataset.f; draw(); }
     if (e.target.id === 'more') setMenu(set, () => model, draw);
   });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); }, 150); });
   $('#sort').addEventListener('change', e => { setUI.sort = e.target.value; draw(); });
   $('#grid').addEventListener('click', e => {
     const pip = e.target.closest('.pip');
-    if (pip) { const { id: cid, v } = pip.dataset; setQty(cid, v, qty(cid, v) ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw(); return; }
+    if (pip) {
+      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, name = pip.dataset.n;
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw();
+      toast(`${before ? 'Removed' : 'Added'} ${name} · ${label}`, () => { setQty(cid, v, before); draw(); });
+      return;
+    }
     const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, set, details, fx, draw);
   });
 
@@ -356,7 +387,7 @@ async function viewSet(id, tok) {
     let last = 0;
     await pool(stale, 6, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
       if (tok !== routeToken) return;
-      $('#progtxt').textContent = `Loading variants and prices ${done}/${total}`;
+      $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
       $('#progbar').style.width = pct(done, total) + '%';
       if (Date.now() - last > 800 || done === total) { last = Date.now(); if (done === total) stale.length = 0; draw(); }
     });
@@ -366,10 +397,12 @@ async function viewSet(id, tok) {
 function cardTile(r) {
   const { c, vrows } = r;
   const cls = r.ownedAll ? 'full' : r.ownedAny ? 'some' : 'none';
+  const have = vrows.filter(v => v.q).length;
+  const badge = r.ownedAll ? '<span class="st done" title="Every version owned">✓ All</span>' : r.ownedAny ? `<span class="st" title="${have} of ${vrows.length} versions owned">${have}/${vrows.length}</span>` : '';
   return `<div class="tile ${cls}">
-    <button class="art ${r.ownedAny ? 'foil' : ''}" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button>
+    <button class="art ${r.ownedAny ? 'foil' : ''}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
     <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span></div>
-    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" aria-pressed="${!!v.q}" title="${esc(v.label)}${v.pr ? ' · ' + aud(v.pr.aud) : ''}">${esc(VSHORT[v.key] || v.label.split(' ').map(w => w[0]).join('').slice(0, 3).toUpperCase())}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
+    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(v.label)}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${v.q ? '✓ ' : ''}${esc(vName(v))}${v.q > 1 ? ' ×' + v.q : ''}</button>`).join('')}</div>
   </div>`;
 }
 
@@ -407,9 +440,9 @@ async function openCard(cardId, set, details, fx, redraw) {
           <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
           <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">−</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">+</button></div>
           <details ${S.priceOverride[ok] != null ? 'open' : ''}><summary>Set my own price</summary><div class="ovrow"><input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD">
-            ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this variant</button>` : ''}</div></details>
+            ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this version</button>` : ''}</div></details>
         </div>`; }).join('')}
-      <form class="form" id="addv" style="margin-top:18px"><label>Add a variant to this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add variant</button></form>
+      <form class="form" id="addv" style="margin-top:18px"><label>Add another version of this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form>
       <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(String(d.pricing.tcgplayer.updated).slice(0, 10)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
     </div>`;
     save();
@@ -439,18 +472,18 @@ function setMenu(set, getModel, redraw) {
   const rarities = [...new Set(set.cards.map(c => getModel().rows.find(r => r.c.id === c.id)?.d?.rarity).filter(Boolean))];
   const rules = S.setRules[set.id] || [];
   openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 14px">Set options</h2>
-    <div class="panel"><h2>Pattern variants</h2>
-      <p class="small">Some sets have extra reverse holo patterns (for example Poké Ball and Master Ball). Add one here and it appears on every card of the rarities you pick.</p>
+    <div class="panel"><h2>Extra versions for this set</h2>
+      <p class="small">Some sets have extra reverse holo patterns, such as Poké Ball and Master Ball. Add one here and it shows as a new button under every card of the rarities you tick.</p>
       ${rules.length ? `<ul class="rules">${rules.map(r => `<li>${esc(r.label)} <span class="small">(${r.rarities?.length ? esc(r.rarities.join(', ')) : 'all cards'})</span> <button class="linkbtn" data-delrule="${esc(r.key)}">Remove</button></li>`).join('')}</ul>` : ''}
-      <form class="form" id="rule"><label>Variant name<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
-        <div><div class="small" style="margin-bottom:6px">Applies to rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
-        <button class="btn pri">Add pattern variant</button></form></div>
+      <form class="form" id="rule"><label>Name it<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
+        <div><div class="small" style="margin-bottom:6px">Add it to these rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
+        <button class="btn pri">Add to set</button></form></div>
     <div class="panel"><h2>Shopping list</h2><p class="small">Copy everything you're missing from this set.</p>
       <div class="row"><button class="btn" id="copymiss">Copy missing list</button><button class="btn ghost" id="copybase">Base set only</button></div><textarea class="out" id="missout" hidden readonly></textarea></div>
     <div class="panel"><h2>Refresh</h2><p class="small">Prices refresh daily on their own. Force a reload of this set's card data now.</p><button class="btn" id="refresh">Reload card data</button></div>`, redraw);
   sheetBody.onclick = async e => {
     const dr = e.target.closest('[data-delrule]');
-    if (dr) { S.setRules[set.id] = rules.filter(r => r.key !== dr.dataset.delrule); save(); closeSheet(); toast('Pattern variant removed'); }
+    if (dr) { S.setRules[set.id] = rules.filter(r => r.key !== dr.dataset.delrule); save(); closeSheet(); toast('Extra version removed'); }
     if (e.target.id === 'copymiss' || e.target.id === 'copybase') {
       const baseOnly = e.target.id === 'copybase';
       const lines = getModel().rows.filter(r => !baseOnly || isBase(r.c, set)).flatMap(r => baseOnly ? (r.ownedAny ? [] : [`#${r.c.localId} ${r.c.name}`]) : r.vrows.filter(v => !v.q).map(v => `#${r.c.localId} ${r.c.name} (${v.label})${v.pr ? ' ~' + aud(v.pr.aud) : ''}`));
@@ -627,7 +660,7 @@ async function viewSettings(tok) {
       const sets = [...new Map(res.matched.map(m => [m.set.id, m.set.name])).values()];
       box.innerHTML = `<p><b>${res.matched.length}</b> of ${rows.length} rows matched${sets.length ? ` across ${esc(sets.join(', '))}` : ''}.${res.skipped ? ` ${res.skipped} skipped (zero quantity, watchlist or not Pokémon).` : ''}</p>
         ${res.unmatched.length ? `<p class="note">${res.unmatched.length} ${res.unmatched.length === 1 ? 'row' : 'rows'} couldn't be matched. ${res.unmatched.length === 1 ? 'It' : 'They'}'ll be kept and retried later, so a brand new set can catch up.</p>
-          <div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Variant</th><th>Why</th></tr></thead><tbody>${res.unmatched.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Variant">${esc(u.vari)}</td><td data-l="Why">${esc(u.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+          <div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Why</th></tr></thead><tbody>${res.unmatched.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Why">${esc(u.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
         <div class="row" style="margin-top:12px"><button class="btn pri" id="doimp" ${res.matched.length || res.unmatched.length ? '' : 'disabled'}>Add to my collection</button>${nCards ? '<button class="btn" id="doreplace">Replace my collection</button>' : ''}<button class="btn ghost" id="cancelimp">Cancel</button></div>
         <p class="small">Add keeps what you already have and adds these quantities on top. Replace clears your current cards first.</p>`;
       const done = mode => { applyImport(res, mode); toast(`Imported ${res.matched.length} cards`); location.hash = sets.length === 1 ? '#/set/' + encodeURIComponent(res.matched[0].set.id) : '#/'; };
@@ -637,7 +670,7 @@ async function viewSettings(tok) {
     } catch (err) { box.innerHTML = `<p class="note">${esc(err.message || 'Import failed')}</p>`; }
   };
   $('#retry') && ($('#retry').onclick = async e => { e.target.disabled = true; const n = await retryPending().catch(() => 0); toast(n ? `Matched ${n} more rows` : 'Still no match. Try again in a few days.'); route(); });
-  $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Variant</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Variant">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
+  $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
   $('#droppend') && ($('#droppend').onclick = e => { if (e.target.dataset.sure) { S.pending = []; save(); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to discard'; } });
   $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Cache cleared'); };
   $('#wipe').onclick = e => { if (e.target.dataset.sure) { S = blankStore(); save(); toast('Collection deleted'); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete everything'; } };
