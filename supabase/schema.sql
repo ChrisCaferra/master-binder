@@ -44,3 +44,10 @@ create table if not exists public.value_history (
 alter table public.value_history enable row level security;
 drop policy if exists "value_history: owner reads" on public.value_history;
 create policy "value_history: owner reads" on public.value_history for select to authenticated using (auth.uid() = user_id);
+
+-- 4. Table grants. Newer Supabase projects don't grant new tables to the API roles automatically.
+--    RLS above still limits signed-in users to their own rows; anon gets nothing.
+grant select, insert, update, delete on public.collections   to authenticated;
+grant select                         on public.prices        to authenticated;
+grant select                         on public.value_history to authenticated;
+grant select, insert, update, delete on public.collections, public.prices, public.value_history to service_role;
