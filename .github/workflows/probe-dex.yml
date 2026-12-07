@@ -1,0 +1,27 @@
+name: probe-variants
+on:
+  push:
+    branches: [claude/project-thread-s90sgh]
+    paths: [.github/workflows/probe-dex.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: |
+          cat > p.mjs <<'JS'
+          const B = 'https://api.tcgdex.net/v2/en/';
+          const j = u => fetch(B + u).then(r => r.json());
+          const sets = await j('sets?name=Pitch');
+          console.log(`::notice title=sets::${JSON.stringify(sets).slice(0, 500)}`);
+          const set = await j('sets/' + sets[0].id);
+          console.log(`::notice title=set::${set.id} ${set.name} ${JSON.stringify(set.cardCount)} cards=${set.cards.length}`);
+          const out = [];
+          for (const c of set.cards) { const d = await j('cards/' + encodeURIComponent(c.id));
+            out.push(`${c.localId} ${d.name} [${d.rarity}] v=${Object.entries(d.variants || {}).filter(([, x]) => x).map(([k]) => k).join(',')} vd=${JSON.stringify(d.variants_detailed || [])} tp=${Object.keys(d.pricing?.tcgplayer || {}).filter(k => !['updated', 'unit'].includes(k)).join(',')}`);
+            if (/spiritomb/i.test(d.name)) console.log(`::notice title=spiritomb ${c.id}::${JSON.stringify({ variants: d.variants, variants_detailed: d.variants_detailed, tcgplayer: d.pricing?.tcgplayer, rarity: d.rarity }).replace(/%/g, '')}`);
+          }
+          for (let i = 0; i < out.length; i += 40) console.log(`::notice title=cards ${i}::${out.slice(i, i + 40).join(' || ').replace(/%/g, '')}`);
+          JS
+          node p.mjs
