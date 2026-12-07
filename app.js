@@ -156,7 +156,7 @@ function priceFor(cardId, vkey, detail, fx) {
 /* ---------- history (daily snapshots kept on this device) ---------- */
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function pushPoint(arr, v, max) { const d = today(); v = Math.round(v * 100) / 100; if (arr.length && arr[arr.length - 1][0] === d) arr[arr.length - 1][1] = v; else arr.push([d, v]); while (arr.length > max) arr.shift(); return arr; }
-function recordPrice(key, v) { if (v == null || isNaN(v)) return; S.ph[key] = pushPoint(S.ph[key] || [], v, 120); }
+function recordPrice(key, v) { if (v == null || isNaN(v)) return; S.ph[key] = pushPoint(S.ph[key] || [], v, 400); }
 function sparkSVG(points, h = 44) {
   if (!points || points.length < 2) return '';
   const vs = points.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1, n = points.length - 1;
@@ -164,6 +164,77 @@ function sparkSVG(points, h = 44) {
   const id = 'g' + Math.random().toString(36).slice(2, 7);
   return `<svg class="spark" viewBox="0 0 300 ${h}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".6" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient></defs><path d="${d}" fill="none" stroke="url(#${id})" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
+/* ---------- price history chart (card sheet) ---------- */
+const RANGES = [['7D', 7], ['1M', 30], ['3M', 91], ['1Y', 365], ['All', 1e5]];
+const fmtDay = (s, long) => new Date(s + 'T00:00').toLocaleDateString('en-AU', long ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+function drawPriceChart(box, cardId, priced, d, fx, pc) {
+  if (!box) return;
+  const cur = priced.find(x => x.v.key === pc.v) || priced[0];
+  const all = (S.ph[cardId + '|' + pc.v] || []).filter(p => p[1] != null);
+  const days = RANGES.find(r => r[0] === pc.range)[1];
+  const cut = new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
+  let pts = all.filter(p => p[0] >= cut);
+  if (pts.length < 2 && all.length >= 2) pts = all.slice(-2);
+  const now = cur?.pr?.aud ?? (all.length ? all[all.length - 1][1] : null);
+  const cm = d?.pricing?.cardmarket, eurAud = v => v / fx.EUR * fx.AUD;
+  const cmRow = cm && ['normal', 'holo', 'reverse'].includes(pc.v) ? (pc.v === 'reverse' ? [cm['avg7-holo'], cm['avg30-holo']] : [cm.avg7, cm.avg30]) : null;
+  const tabs = priced.filter(x => x.pr || (S.ph[cardId + '|' + x.v.key] || []).length);
+  const delta = pts.length >= 2 ? { abs: pts[pts.length - 1][1] - pts[0][1], from: pts[0][0] } : null;
+  if (delta) delta.pct = pts[0][1] ? delta.abs / pts[0][1] * 100 : 0;
+  const dCls = !delta || Math.abs(delta.abs) < 0.005 ? 'flat' : delta.abs > 0 ? 'up' : 'down';
+  const deltaTxt = delta ? `${dCls === 'flat' ? '' : dCls === 'up' ? '▲ ' : '▼ '}${aud(Math.abs(delta.abs))} (${Math.abs(delta.pct).toFixed(1)}%) <span>since ${esc(fmtDay(delta.from))}</span>` : '';
+  const vals = pts.map(p => p[1]), lo = vals.length ? Math.min(...vals) : null, hi = vals.length ? Math.max(...vals) : null;
+  box.innerHTML = `
+    <div class="pc-head">
+      <div><div class="pc-lbl" id="pc-lbl">${esc(cur ? vShort(cur.v) : '')} market price</div>
+        <div class="pc-val num" id="pc-val">${now != null ? aud(now) : 'No price'}</div>
+        <div class="pc-delta ${dCls}" id="pc-delta">${deltaTxt}</div></div>
+      ${tabs.length > 1 ? `<div class="pc-vtabs" role="group" aria-label="Version">${tabs.map(x => `<button data-pcv="${esc(x.v.key)}" aria-pressed="${x.v.key === pc.v}" aria-label="${esc(x.v.label)}">${esc(vShort(x.v))}</button>`).join('')}</div>` : ''}
+    </div>
+    ${all.length >= 2 ? `<div class="pc-plot" id="pc-plot"></div>
+    <div class="pc-ranges" role="group" aria-label="Time range">${RANGES.map(([k]) => `<button data-pcr="${k}" aria-pressed="${k === pc.range}">${k}</button>`).join('')}</div>
+    <div class="pc-stats"><div><span>Low</span><b class="num">${aud(lo)}</b></div><div><span>High</span><b class="num">${aud(hi)}</b></div>${cmRow && (cmRow[0] || cmRow[1]) ? `<div><span>Cardmarket 30d</span><b class="num">${cmRow[1] ? aud(eurAud(cmRow[1])) : '–'}</b></div>` : `<div><span>Tracked</span><b class="num">${all.length} days</b></div>`}</div>`
+    : `<div class="pc-empty"><div class="pc-ghost" aria-hidden="true"></div><p><b>History starts today.</b> The app saves this card's price every day, and the chart fills in from tomorrow.</p>
+      ${cmRow && (cmRow[0] || cmRow[1]) ? `<div class="pc-stats"><div><span>Cardmarket 7d avg</span><b class="num">${cmRow[0] ? aud(eurAud(cmRow[0])) : '–'}</b></div><div><span>Cardmarket 30d avg</span><b class="num">${cmRow[1] ? aud(eurAud(cmRow[1])) : '–'}</b></div></div>` : ''}</div>`}`;
+  box.onclick = e => {
+    const v = e.target.closest('[data-pcv]'), r = e.target.closest('[data-pcr]');
+    if (v) { pc.v = v.dataset.pcv; drawPriceChart(box, cardId, priced, d, fx, pc); }
+    if (r) { pc.range = r.dataset.pcr; drawPriceChart(box, cardId, priced, d, fx, pc); }
+  };
+  const plot = $('#pc-plot'); if (!plot || pts.length < 2) return;
+  const W = plot.clientWidth || 320, H = 150, pad = 8, t0 = +new Date(pts[0][0]), t1 = +new Date(pts[pts.length - 1][0]) || t0 + 1;
+  const span = hi - lo || Math.max(hi * 0.1, 1), ylo = lo - span * 0.12, yhi = hi + span * 0.12;
+  const X = p => (t1 === t0 ? 0 : (+new Date(p[0]) - t0) / (t1 - t0)) * W, Y = v => pad + (1 - (v - ylo) / (yhi - ylo)) * (H - pad * 2);
+  const xy = pts.map(p => [X(p), Y(p[1])]);
+  // smooth line through the points (monotone-ish cubic)
+  let path = `M${xy[0][0].toFixed(1)} ${xy[0][1].toFixed(1)}`;
+  for (let i = 1; i < xy.length; i++) { const [x0, y0] = xy[i - 1], [x1, y1] = xy[i], mx = (x0 + x1) / 2; path += ` C${mx.toFixed(1)} ${y0.toFixed(1)} ${mx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`; }
+  const area = `${path} L${W} ${H} L0 ${H} Z`, base = Y(pts[0][1]);
+  plot.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-label="Price chart from ${esc(fmtDay(pts[0][0]))} to ${esc(fmtDay(pts[pts.length - 1][0]))}, low ${aud(lo)}, high ${aud(hi)}" role="img">
+      <defs><linearGradient id="pcl" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".55" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient>
+        <linearGradient id="pca" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7afcff" stop-opacity=".22"/><stop offset="1" stop-color="#7afcff" stop-opacity="0"/></linearGradient></defs>
+      <line x1="0" x2="${W}" y1="${base.toFixed(1)}" y2="${base.toFixed(1)}" class="pc-base"/>
+      <path d="${area}" fill="url(#pca)"/>
+      <path d="${path}" fill="none" stroke="url(#pcl)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${xy[xy.length - 1][0].toFixed(1)}" cy="${xy[xy.length - 1][1].toFixed(1)}" r="4" class="pc-end"/>
+      <g id="pc-cross" style="display:none"><line y1="0" y2="${H}" class="pc-xl"/><circle r="5" class="pc-dot"/></g>
+    </svg><div class="pc-axis"><span>${esc(fmtDay(pts[0][0]))}</span><span>${esc(fmtDay(pts[pts.length - 1][0]))}</span></div>`;
+  const cross = plot.querySelector('#pc-cross'), lbl = $('#pc-lbl'), val = $('#pc-val'), dl = $('#pc-delta');
+  const restore = () => { cross.style.display = 'none'; lbl.textContent = `${cur ? vShort(cur.v) : ''} market price`; val.textContent = now != null ? aud(now) : 'No price'; dl.innerHTML = deltaTxt; dl.className = 'pc-delta ' + dCls; };
+  const scrub = e => {
+    const r = plot.getBoundingClientRect(), x = Math.min(W, Math.max(0, e.clientX - r.left));
+    let k = 0; for (let i = 1; i < xy.length; i++) if (Math.abs(xy[i][0] - x) < Math.abs(xy[k][0] - x)) k = i;
+    cross.style.display = ''; cross.querySelector('line').setAttribute('x1', xy[k][0]); cross.querySelector('line').setAttribute('x2', xy[k][0]);
+    cross.querySelector('circle').setAttribute('cx', xy[k][0]); cross.querySelector('circle').setAttribute('cy', xy[k][1]);
+    lbl.textContent = fmtDay(pts[k][0], true); val.textContent = aud(pts[k][1]);
+    const ch = pts[k][1] - pts[0][1], c = Math.abs(ch) < 0.005 ? 'flat' : ch > 0 ? 'up' : 'down';
+    dl.className = 'pc-delta ' + c; dl.innerHTML = k ? `${c === 'flat' ? '' : c === 'up' ? '▲ ' : '▼ '}${aud(Math.abs(ch))} <span>from ${esc(fmtDay(pts[0][0]))}</span>` : '<span>Start of range</span>';
+  };
+  plot.onpointerdown = e => { plot.setPointerCapture?.(e.pointerId); scrub(e); };
+  plot.onpointermove = scrub;
+  plot.onpointerup = plot.onpointerleave = plot.onpointercancel = restore;
+}
+
 function deltaSince(points, days) {
   if (!points || points.length < 2) return null;
   const cut = new Date(Date.now() - days * DAY); const cs = `${cut.getFullYear()}-${String(cut.getMonth() + 1).padStart(2, '0')}-${String(cut.getDate()).padStart(2, '0')}`;
@@ -306,20 +377,19 @@ async function viewSets(tok) {
 }
 
 /* ---------- set view ---------- */
-const VIEWS = ['2', '3', '4', 'list'];
+const VIEWS = ['2', '3', 'list'];
 const setUI = { filter: 'all', sort: 'num', q: '', view: (() => { try { const v = localStorage.getItem('mb-view'); return VIEWS.includes(v) ? v : '2'; } catch { return '2'; } })() };
 const VIEW_ICONS = {
   '2': '<rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/>',
   '3': '<rect x="2" y="5" width="5" height="14" rx="1.2"/><rect x="9.5" y="5" width="5" height="14" rx="1.2"/><rect x="17" y="5" width="5" height="14" rx="1.2"/>',
-  '4': '<rect x="1.5" y="6" width="4" height="12" rx="1"/><rect x="7.2" y="6" width="4" height="12" rx="1"/><rect x="12.9" y="6" width="4" height="12" rx="1"/><rect x="18.6" y="6" width="4" height="12" rx="1"/>',
   list: '<rect x="2" y="4" width="5" height="7" rx="1"/><rect x="2" y="13" width="5" height="7" rx="1"/><path d="M10 6.5h12M10 9h8M10 15.5h12M10 18h8" stroke="currentColor" stroke-width="1.6" fill="none"/>',
 };
-const VIEW_NAMES = { '2': '2 per row', '3': '3 per row', '4': '4 per row', list: 'List' };
+const VIEW_NAMES = { '2': '2 per row', '3': '3 per row', list: 'List' };
 const FILTERS = [
   ['all', 'All', () => true],
-  ['none', "Don't have", r => !r.ownedAny],
-  ['partial', 'Missing versions', r => r.ownedAny && !r.ownedAll],
-  ['done', 'Complete', r => r.ownedAll],
+  ['none', 'Need', r => !r.ownedAny],
+  ['partial', 'Partial', r => r.ownedAny && !r.ownedAll],
+  ['done', 'Done', r => r.ownedAll],
 ];
 const EMPTY = { all: 'No cards in this set yet.', none: "You've got at least one version of every card. Nice.", partial: 'No half-finished cards.', done: 'No cards complete yet. Tap a version under a card to mark it owned.' };
 // short, readable names for the version buttons under each card
@@ -361,11 +431,14 @@ async function viewSet(id, tok) {
     ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>How it works</b><br>Each card shows its versions underneath: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap one to mark it owned, tap again to unmark. Tap the card itself for prices and more.<br><span class="small"><b>Base set</b> means one of every numbered card. <b>Master set</b> means every version, including reverse holos and secret rares.</span></div><button class="btn" id="hintok">Got it</button></div>`}
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     <div class="tools" id="tools">
-      <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card by name or number" autocomplete="off" aria-label="Find a card in this set"></div>
-      <div class="chips" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button class="chip" data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
+      <div class="toolrow">
+        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card" autocomplete="off" aria-label="Find a card in this set by name or number"></div>
+        <button class="iconbtn" id="layout"></button>
+        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards"><option value="num">Sort by card number</option><option value="price">Sort by price, high to low</option><option value="name">Sort by name, A to Z</option></select></label>
+        <button class="iconbtn" id="more" aria-label="Set options" title="Set options"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+      </div>
+      <div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
     </div>
-    <div class="sortrow" id="tools2"><label class="sortlbl">Sort by <select class="chip" id="sort"><option value="num">Card number</option><option value="price">Price, high to low</option><option value="name">Name, A to Z</option></select></label><button class="chip" id="more">Set options</button></div>
-    <div class="optrow"><span class="sortlbl">Layout</span><div class="viewseg" role="group" aria-label="Layout">${VIEWS.map(v => `<button data-view="${v}" aria-label="${VIEW_NAMES[v]}" title="${VIEW_NAMES[v]}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[v]}</svg></button>`).join('')}</div></div>
     <div class="grid v${setUI.view}" id="grid"></div>`;
 
   let model;
@@ -377,8 +450,10 @@ async function viewSet(id, tok) {
       <div class="m"><span class="lbl">Master set</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
       <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
     $('#grid').className = 'grid v' + setUI.view;
-    for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === setUI.view);
-    for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === setUI.filter); b.querySelector('.cnt').textContent = ' ' + model.rows.filter(fn).length; }
+    { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
+      lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
+      lb.dataset.view = next; lb.setAttribute('aria-label', `Layout: ${VIEW_NAMES[setUI.view]}. Tap for ${VIEW_NAMES[next]}`); lb.title = lb.getAttribute('aria-label'); }
+    for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === setUI.filter); b.querySelector('.cnt').textContent = model.rows.filter(fn).length; }
     const q = normName(setUI.q), qn = normNum(setUI.q);
     // a search looks through the whole set, whatever filter is on
     let rows = q ? model.rows : model.rows.filter(FILTERS.find(f => f[0] === setUI.filter)[2]);
@@ -393,12 +468,11 @@ async function viewSet(id, tok) {
   $('#hintok') && ($('#hintok').onclick = () => { (S.seen ||= {}).setHint = 1; save(); $('#hint').remove(); });
   view.addEventListener('click', e => {
     const f = e.target.closest('[data-f]'); if (f) { setUI.filter = f.dataset.f; draw(); }
-    if (e.target.id === 'more') setMenu(set, () => model, draw);
+    if (e.target.closest('#more')) setMenu(set, () => model, draw);
     const vb = e.target.closest('[data-view]');
     if (vb && vb.dataset.view !== setUI.view) {
       setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {}
-      draw();
-      if (setUI.view === '4' && !S.seen?.view4) { (S.seen ||= {}).view4 = 1; save(); toast('4 per row is for browsing. Tap a card to change its versions.'); }
+      draw(); toast(VIEW_NAMES[setUI.view]);
     }
   });
   let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); }, 150); });
@@ -433,7 +507,6 @@ function cardTile(r) {
   return `<div class="tile ${cls}">
     <button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
     <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
-    <div class="dots" aria-hidden="true">${vrows.map(v => `<i class="${v.q ? 'on' : ''}"></i>`).join('')}</div>
     <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
   </div>`;
 }
@@ -452,6 +525,7 @@ async function openCard(cardId, set, details, fx, redraw) {
   fx = fx || await getFx();
   const setId = set?.id || d?.set?.id || cardId.replace(/-[^-]+$/, '');
   const brief = set?.cards.find(c => c.id === cardId) || d || { id: cardId, name: cardId };
+  const pc = { v: null, range: '3M' };
   const render = () => {
     const vs = variantsFor(cardId, d, setId);
     const priced = vs.map(v => ({ v, pr: priceFor(cardId, v.key, d, fx) }));
@@ -463,9 +537,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
       <h2 id="sheet-title">${esc(brief.name)}</h2>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
-      ${main && ((hist && hist.length > 1) || (cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key))) ? `<div class="trend"><div class="row"><span>${esc(main.v.label)} price</span><span>${hist && hist.length > 1 ? `since ${esc(new Date(hist[0][0] + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}` : 'history starts today'}</span></div>
-        ${hist && hist.length > 1 ? sparkSVG(hist, 50) : ''}
-        ${cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key) ? `<div class="row" style="margin-top:6px"><span>Cardmarket 7-day avg ${aud((cm.avg7 || 0) / fx.EUR * fx.AUD)}</span><span>30-day ${aud((cm.avg30 || 0) / fx.EUR * fx.AUD)}</span></div>` : ''}</div>` : ''}
+      ${main ? `<div class="pchart" id="pchart"></div>` : ''}
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
         <div class="vr ${q ? 'on' : ''}">
           <div><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
@@ -478,6 +550,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(String(d.pricing.tcgplayer.updated).slice(0, 10)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
     </div>`;
     save();
+    if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
     const big = $('#bigcard'), stage = big.parentElement;
     const tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
     stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
