@@ -1,5 +1,5 @@
 // Master Binder service worker: app shell offline, card images cached as you browse.
-const SHELL = 'mb-shell-v14', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
+const SHELL = 'mb-shell-v15', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
 const FILES = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'manifest.webmanifest', 'pokedex.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![SHELL, IMG, FONT].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
