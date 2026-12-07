@@ -7,12 +7,14 @@ const URL_ = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 if (!URL_ || !KEY) { console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY secret.'); process.exit(1); }
 const API = 'https://api.tcgdex.net/v2/en';
-const H = { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' };
+if (KEY.startsWith('sb_publishable_')) { console.error('SUPABASE_SERVICE_ROLE_KEY holds the publishable key. Replace it with the secret key (sb_secret_...) from Supabase > Project Settings > API Keys.'); process.exit(1); }
+// New sb_secret_ keys go on the apikey header only (they are not JWTs). Legacy service_role JWTs also need Bearer.
+const H = { apikey: KEY, 'Content-Type': 'application/json', ...(KEY.startsWith('eyJ') ? { Authorization: `Bearer ${KEY}` } : {}) };
 const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Brisbane' }); // YYYY-MM-DD
 
 async function db(path, opts = {}) {
   const r = await fetch(`${URL_}/rest/v1/${path}`, { ...opts, headers: { ...H, ...(opts.headers || {}) } });
-  if (!r.ok) throw new Error(`${opts.method || 'GET'} ${path}: ${r.status} ${await r.text()}`);
+  if (!r.ok) { const t = await r.text(); if (/role anon|TO anon/.test(t)) console.error('Supabase treated this request as the public anon role, so SUPABASE_SERVICE_ROLE_KEY is not the secret/service_role key.'); throw new Error(`${opts.method || 'GET'} ${path}: ${r.status} ${t}`); }
   return r.status === 204 ? null : r.json().catch(() => null);
 }
 async function getJSON(url, tries = 3) {
