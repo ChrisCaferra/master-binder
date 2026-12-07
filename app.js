@@ -410,6 +410,72 @@ function sharesPanelHTML() {
     <p class="small" style="margin-top:8px">To share one set, open it and tap ⋯.</p>`;
 }
 
+/* ---------- binder page view: the set laid out in pockets, in order ---------- */
+const POCKETS = { 4: [2, 2], 9: [3, 3], 12: [3, 4] };
+const binderUI = (() => { try { return Object.assign({ size: 9, mode: 'master' }, JSON.parse(localStorage.getItem('mb-binder') || '{}')); } catch { return { size: 9, mode: 'master' }; } })();
+async function viewSetBinder(id, tok) {
+  view.innerHTML = '<p class="loading">Opening binder…</p>';
+  const [set, fx] = await Promise.all([getSet(id), getFx()]);
+  if (tok !== routeToken) return;
+  const details = {};
+  await pool(set.cards, 6, async c => { try { details[c.id] = await getCard(c.id); } catch {} });
+  if (tok !== routeToken) return;
+  let page = 0;
+  const slotsFor = () => {
+    const m = computeSet(set, details, fx);
+    return binderUI.mode === 'base'
+      ? m.rows.map(r => ({ c: r.c, own: r.ownedAny, tag: r.ownedAny ? r.vrows.filter(v => v.q).map(v => vShort(v)).join(' ') : '', full: r.ownedAll }))
+      : m.rows.flatMap(r => r.vrows.map(v => ({ c: r.c, own: !!v.q, tag: vShort(v), q: v.q })));
+  };
+  view.innerHTML = `
+    <div class="bv-top">
+      <a class="bv-back" href="#/set/${encodeURIComponent(set.id)}" aria-label="Back to ${esc(set.name)}">‹</a>
+      <div class="bv-ttl"><b>${esc(set.name)}</b><span class="small" id="bv-count"></span></div>
+    </div>
+    <div class="bv-ctl">
+      <div class="fseg bv-seg" role="group" aria-label="Pockets per page">${[4, 9, 12].map(n => `<button data-size="${n}">${n} pocket</button>`).join('')}</div>
+      <div class="fseg bv-seg" role="group" aria-label="What goes in the binder">${[['base', 'One per card'], ['master', 'Every version']].map(([k, l]) => `<button data-mode="${k}">${l}</button>`).join('')}</div>
+    </div>
+    <div class="bv-pages" id="bv-pages"></div>
+    <div class="bv-nav"><button class="iconbtn" id="bv-prev" aria-label="Previous page">‹</button><span id="bv-pg" class="num"></span><button class="iconbtn" id="bv-next" aria-label="Next page">›</button></div>`;
+  const pagesEl = $('#bv-pages');
+  const draw = keep => {
+    const slots = slotsFor(), per = binderUI.size, [cols, rows] = POCKETS[per], n = Math.max(1, Math.ceil(slots.length / per));
+    const filled = slots.filter(s => s.own).length;
+    $('#bv-count').textContent = `${filled} of ${slots.length} pockets filled · ${n} pages`;
+    document.querySelectorAll('[data-size]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.size === per));
+    document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === binderUI.mode));
+    pagesEl.style.setProperty('--cols', cols); pagesEl.style.setProperty('--rows', rows);
+    pagesEl.innerHTML = Array.from({ length: n }, (_, p) => {
+      const pg = slots.slice(p * per, p * per + per);
+      while (pg.length < per) pg.push(null);
+      const done = pg.filter(s => s?.own).length, real = pg.filter(Boolean).length;
+      return `<section class="bv-page ${p % 2 ? 'right' : 'left'}" data-page="${p}" aria-label="Page ${p + 1}">
+        <div class="bv-ph"><span>Page ${p + 1}</span><span>${done}/${real}</span></div>
+        <div class="bv-grid">${pg.map(s => !s ? '<div class="bv-pocket empty"></div>' : `<button class="bv-pocket ${s.own ? 'own' : 'miss'}" data-card="${esc(s.c.id)}" aria-label="${esc(s.c.name)} number ${esc(s.c.localId)} ${esc(s.tag || '')}, ${s.own ? 'owned' : 'missing'}">
+            ${s.c.image ? artImg(s.c.image) : `<span class="noimg">${esc(s.c.name)}</span>`}
+            <span class="bv-no">${esc(s.c.localId)}${binderUI.mode === 'master' && s.tag && s.tag !== 'N' ? ' ' + esc(s.tag) : ''}</span>${s.q > 1 ? `<span class="bv-q">×${s.q}</span>` : ''}</button>`).join('')}</div></section>`;
+    }).join('');
+    if (!keep) { page = 0; pagesEl.scrollLeft = 0; } else go(page, true);
+    label();
+  };
+  const pageW = () => pagesEl.querySelector('.bv-page')?.getBoundingClientRect().width + 16 || pagesEl.clientWidth;
+  const count = () => pagesEl.querySelectorAll('.bv-page').length;
+  const go = (p, instant) => { page = Math.max(0, Math.min(count() - 1, p)); pagesEl.scrollTo({ left: page * pageW(), behavior: instant ? 'auto' : 'smooth' }); label(); };
+  const label = () => { const n = count(), two = pagesEl.clientWidth > pageW() * 1.6; $('#bv-pg').textContent = two && page + 1 < n ? `Pages ${page + 1}–${page + 2} of ${n}` : `Page ${page + 1} of ${n}`; $('#bv-prev').disabled = page === 0; $('#bv-next').disabled = page >= n - (two ? 2 : 1); };
+  let st; pagesEl.addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => { page = Math.round(pagesEl.scrollLeft / pageW()); label(); }, 80); });
+  const onClick = e => {
+    if (tok !== routeToken) return view.removeEventListener('click', onClick);
+    const sz = e.target.closest('[data-size]'), md = e.target.closest('[data-mode]');
+    if (sz || md) { if (sz) binderUI.size = +sz.dataset.size; if (md) binderUI.mode = md.dataset.mode; try { localStorage.setItem('mb-binder', JSON.stringify(binderUI)); } catch {} draw(); return; }
+    if (e.target.closest('#bv-prev')) go(page - (pagesEl.clientWidth > pageW() * 1.6 ? 2 : 1));
+    if (e.target.closest('#bv-next')) go(page + (pagesEl.clientWidth > pageW() * 1.6 ? 2 : 1));
+    const c = e.target.closest('.bv-pocket[data-card]'); if (c) openCard(c.dataset.card, set, details, fx, () => draw(true));
+  };
+  view.addEventListener('click', onClick);
+  draw();
+}
+
 /* ---------- routing ---------- */
 let routeToken = 0;
 function route() {
@@ -421,12 +487,12 @@ function route() {
   }
   const h = location.hash.replace(/^#\/?/, '');
   const [p, a] = h.split('/');
-  const tab = p === 'set' ? 'sets' : (p || 'home');
+  const tab = p === 'set' || p === 'binder' ? 'sets' : (p || 'home');
   document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
   closeSheet();
   const tok = ++routeToken;
   window.scrollTo(0, 0);
-  const r = p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
+  const r = p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
   Promise.resolve(r).catch(e => { if (tok === routeToken) view.innerHTML = `<div class="empty">Couldn't load that. ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; });
 }
 addEventListener('hashchange', route);
@@ -563,6 +629,7 @@ async function viewSet(id, tok) {
     <header class="shero">
       <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
       <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
+      <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
       ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" onerror="this.remove()">` : ''}
       <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
       <h1 class="title">${esc(set.name)}</h1>
