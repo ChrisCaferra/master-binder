@@ -51,3 +51,27 @@ grant select, insert, update, delete on public.collections   to authenticated;
 grant select                         on public.prices        to authenticated;
 grant select                         on public.value_history to authenticated;
 grant select, insert, update, delete on public.collections, public.prices, public.value_history to service_role;
+
+-- 5. Share links: read-only snapshots you choose to share. Turning a link off deletes its row.
+create table if not exists public.shares (
+  id         text primary key check (length(id) >= 12),
+  user_id    uuid not null references auth.users (id) on delete cascade,
+  kind       text not null check (kind in ('collection', 'set', 'want')),
+  scope      text,
+  title      text not null,
+  data       jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.shares enable row level security;
+drop policy if exists "shares: owner manages" on public.shares;
+create policy "shares: owner manages" on public.shares for all to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+grant select, insert, update, delete on public.shares to authenticated;
+grant select on public.shares to service_role;
+-- Friends can open one share by its link id, and nothing else: no table access for anon, just this lookup.
+create or replace function public.get_share(share_id text) returns json
+  language sql stable security definer set search_path = public as $$
+  select json_build_object('kind', kind, 'title', title, 'data', data, 'updated_at', updated_at) from public.shares where id = share_id;
+$$;
+revoke all on function public.get_share(text) from public;
+grant execute on function public.get_share(text) to anon, authenticated;

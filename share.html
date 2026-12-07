@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0b10">
+<meta name="color-scheme" content="dark">
+<title>A Pokémon TCG binder · Master Binder</title>
+<meta name="description" content="Tap to see the cards, versions and values in this binder.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Master Binder">
+<meta property="og:title" content="Take a look at my Pokémon binder">
+<meta property="og:description" content="Cards, versions and values, shared from Master Binder.">
+<meta property="og:image" content="https://chriscaferra.github.io/master-binder/og-share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://chriscaferra.github.io/master-binder/og-share.jpg">
+<meta name="robots" content="noindex">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a0b10;--glass:rgba(255,255,255,.055);--glass2:rgba(255,255,255,.09);--edge:rgba(255,255,255,.09);--ink:#f3f3f8;--mute:#a6a7b6;--dim:#8b8c9c;
+  --pink:#ff6ec7;--cyan:#7afcff;--gold:#ffe66e;--foil:linear-gradient(100deg,var(--pink),var(--cyan) 55%,var(--gold));--display:"Unbounded",system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top,0px)) 20px 60px}
+.hero{position:relative;overflow:hidden;border-radius:26px;padding:26px 22px 22px;background:linear-gradient(145deg,rgba(255,255,255,.08),rgba(255,255,255,.015));border:1px solid var(--edge)}
+.hero::before{content:"";position:absolute;inset:-40%;background:radial-gradient(circle at 25% 25%,rgba(122,252,255,.14),transparent 40%),radial-gradient(circle at 80% 10%,rgba(255,110,199,.12),transparent 35%);filter:blur(20px);pointer-events:none}
+.hero>*{position:relative}
+.kicker{display:inline-block;font:700 11px "Inter";letter-spacing:.12em;text-transform:uppercase;background:var(--foil);-webkit-background-clip:text;background-clip:text;color:transparent}
+h1{font:800 clamp(26px,7.5vw,40px)/1.08 var(--display);letter-spacing:-.03em;margin:8px 0 4px}
+.slogo{max-height:54px;max-width:180px;object-fit:contain;display:block;margin:6px 0 10px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}
+.sub{color:var(--mute);font-size:14px;margin:0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;margin-top:18px}
+.stat{padding:12px 14px;border-radius:16px;background:rgba(0,0,0,.25);border:1px solid var(--edge)}
+.stat span{display:block;font-size:12px;color:var(--mute);font-weight:600}
+.stat b{display:block;font:800 clamp(17px,5vw,22px)/1.2 var(--display);letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
+.bar{height:5px;border-radius:5px;background:#22232c;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--foil);border-radius:5px}
+.tools{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:22px 0 14px;flex-wrap:wrap}
+.tools h2{font:700 17px var(--display);margin:0}
+.seg{display:flex;padding:3px;border-radius:12px;background:var(--glass2)}
+.seg button{all:unset;cursor:pointer;padding:7px 12px;border-radius:9px;font:600 13px "Inter";color:#a6a7b6}
+.seg button[aria-pressed=true]{background:#fff;color:#0a0b10}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}
+@media(max-width:560px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 8px}}
+.card .art{position:relative;aspect-ratio:63/88;border-radius:6px;overflow:hidden;background:#1a1b23;box-shadow:0 8px 20px rgba(0,0,0,.45)}
+.card .art img{width:100%;height:100%;object-fit:cover;display:block}
+.card .no{position:absolute;top:4px;left:4px;font:700 10px var(--display);background:rgba(0,0,0,.65);padding:2px 5px;border-radius:5px}
+.card .qty{position:absolute;top:4px;right:4px;font:700 10px var(--display);background:var(--gold);color:#201800;padding:2px 5px;border-radius:5px}
+.card.miss .art img{filter:saturate(.6) brightness(.62) contrast(.92)}
+.card.miss .art::after{content:"";position:absolute;inset:0;border:1.5px dashed rgba(255,255,255,.22);border-radius:6px}
+.card.full .art{box-shadow:0 0 0 1.5px rgba(255,230,110,.85),0 8px 24px rgba(255,230,110,.2)}
+.card .nm{margin-top:6px;font-weight:600;font-size:12.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .meta{display:flex;justify-content:space-between;gap:4px;font-size:12px;color:var(--mute);margin-top:1px}
+.card .meta b{color:#d9dae4;font-variant-numeric:tabular-nums}
+.chips{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px}
+.chip{font:700 10.5px "Inter";padding:2px 6px;border-radius:6px;border:1.2px solid #34353f;color:#8b8c9c}
+.chip.on{border-color:transparent;background:linear-gradient(#0b0c11,#0b0c11) padding-box,var(--foil) border-box;color:#fff}
+.target{font-size:11.5px;color:var(--cyan);margin-top:3px}
+.foot{margin-top:36px;text-align:center;color:var(--dim);font-size:12.5px}
+.foot a{color:var(--cyan);text-decoration:none;font-weight:600}
+.empty{padding:60px 20px;text-align:center;color:var(--mute)}
+.empty h1{font-size:24px}
+.skel{height:220px;border-radius:26px;background:linear-gradient(90deg,rgba(255,255,255,.04),rgba(255,255,255,.08),rgba(255,255,255,.04));background-size:200% 100%;animation:sk 1.4s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+</style>
+</head>
+<body>
+<main class="wrap" id="app"><div class="skel"></div></main>
+<script src="config.js"></script>
+<script>
+(async () => {
+  const app = document.getElementById('app');
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
+  const aud = v => v == null || isNaN(v) ? '–' : (v >= 1000 ? '$' + Math.round(v).toLocaleString('en-AU') : fmt.format(v));
+  const img = (base, q = 'low') => base && /^https:\/\/assets\.tcgdex\.net\//.test(base) ? `<img src="${esc(base)}/${q}.webp" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+  const pct = (a, b) => b ? Math.min(100, a / b * 100) : 0;
+  const fail = (h, p) => { app.innerHTML = `<div class="empty"><h1>${h}</h1><p>${p}</p></div>`; document.title = 'Master Binder'; };
+  const id = new URLSearchParams(location.search).get('s');
+  const cfg = window.MB_CONFIG || {};
+  if (!id || !cfg.supabaseUrl) return fail('Link not found', 'This share link looks incomplete.');
+  let row;
+  try {
+    const r = await fetch(`${cfg.supabaseUrl.replace(/\/$/, '')}/rest/v1/rpc/get_share`, { method: 'POST', headers: { apikey: cfg.supabaseAnonKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ share_id: id }) });
+    if (!r.ok) throw new Error(r.status);
+    row = await r.json();
+  } catch { return fail('Couldn’t load this binder', 'Check your connection and try again.'); }
+  if (!row) return fail('This link has been turned off', 'The owner has stopped sharing it.');
+  const d = row.data || {}, st = d.stats || {}, who = d.owner ? esc(d.owner) + '’s' : 'A';
+  const kind = d.kind || row.kind;
+  const head = kind === 'set' ? `${who} ${esc(d.title)}` : kind === 'want' ? `${who} want list` : `${who} Pokémon collection`;
+  document.title = head.replace(/&[^;]+;/g, "'") + ' · Master Binder';
+  const updated = d.at ? new Date(d.at + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  let stats = '';
+  if (kind === 'set') stats = `
+    <div class="stat"><span>Base set</span><b>${Math.floor(pct(st.base?.[0], st.base?.[1]))}%</b><span>${st.base?.[0] ?? 0} / ${st.base?.[1] ?? 0}</span><div class="bar"><i style="width:${pct(st.base?.[0], st.base?.[1])}%"></i></div></div>
+    <div class="stat"><span>Master set</span><b>${Math.floor(pct(st.master?.[0], st.master?.[1]))}%</b><span>${st.master?.[0] ?? 0} / ${st.master?.[1] ?? 0}</span><div class="bar"><i style="width:${pct(st.master?.[0], st.master?.[1])}%"></i></div></div>
+    <div class="stat"><span>Value</span><b>${aud(st.value)}</b></div>`;
+  else if (kind === 'want') stats = `<div class="stat"><span>Cards wanted</span><b>${st.cards ?? 0}</b></div>`;
+  else stats = `<div class="stat"><span>Value</span><b>${aud(st.value)}</b></div><div class="stat"><span>Cards</span><b>${(st.cards ?? 0).toLocaleString('en-AU')}</b></div><div class="stat"><span>Sets</span><b>${st.sets ?? 0}</b></div>`;
+  const cards = d.cards || [];
+  const filters = kind === 'set' ? [['all', 'All'], ['have', 'Have'], ['need', 'Need']] : null;
+  let f = 'all';
+  const tile = c => {
+    const owned = (c.v || []).filter(v => v[1] > 0), have = owned.length > 0, full = kind === 'set' && owned.length === (c.v || []).length && have;
+    const top = Math.max(0, ...(c.v || []).map(v => v[2] || 0)), q = owned.reduce((a, v) => a + v[1], 0);
+    return `<div class="card ${kind === 'set' && !have ? 'miss' : ''} ${full ? 'full' : ''}"><div class="art">${img(c.img)}${c.no ? `<span class="no">#${esc(c.no)}</span>` : ''}${kind !== 'want' && q > 1 ? `<span class="qty">×${q}</span>` : ''}</div>
+      <div class="nm" title="${esc(c.n)}">${esc(c.n)}</div><div class="meta"><span>${esc(c.s || '')}</span><b>${top ? aud(top) : ''}</b></div>
+      <div class="chips">${(c.v || []).map(v => `<span class="chip ${kind === 'want' || v[1] > 0 ? 'on' : ''}">${esc(v[0])}${v[1] > 1 ? '×' + v[1] : ''}</span>`).join('')}</div>
+      ${kind === 'want' && c.t != null ? `<div class="target">Looking under ${aud(c.t)}</div>` : ''}</div>`;
+  };
+  const draw = () => {
+    const list = cards.filter(c => f === 'all' || (f === 'have') === (c.v || []).some(v => v[1] > 0));
+    document.getElementById('grid').innerHTML = list.length ? list.map(tile).join('') : '<div class="empty" style="grid-column:1/-1">Nothing here.</div>';
+    document.querySelectorAll('[data-f]').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === f));
+  };
+  app.innerHTML = `
+    <section class="hero">
+      <span class="kicker">Master Binder</span>
+      ${kind === 'set' && d.set?.logo ? `<img class="slogo" src="${esc(d.set.logo)}.webp" alt="" onerror="this.remove()">` : ''}
+      <h1>${head}</h1>
+      <p class="sub">${kind === 'set' && d.set?.serie ? esc(d.set.serie) + ' · ' : ''}${updated ? 'Updated ' + esc(updated) : ''}</p>
+      <div class="stats">${stats}</div>
+    </section>
+    <div class="tools"><h2>${kind === 'want' ? 'Wanted' : kind === 'set' ? 'Cards' : 'Most valuable first'}</h2>${filters ? `<div class="seg">${filters.map(([k, l]) => `<button data-f="${k}">${l}</button>`).join('')}</div>` : ''}</div>
+    <div class="grid" id="grid"></div>
+    <p class="foot">Prices are US market prices converted to AUD, as a guide.<br>Shared with <a href="./">Master Binder</a>, a Pokémon TCG collection tracker.</p>`;
+  app.onclick = e => { const b = e.target.closest('[data-f]'); if (b) { f = b.dataset.f; draw(); } };
+  draw();
+})();
+</script>
+</body>
+</html>
