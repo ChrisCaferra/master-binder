@@ -104,6 +104,9 @@ async function pool(items, n, fn, onEach) {
 }
 const imgUrl = (base, q = 'low') => base ? `${base}/${q}.webp` : '';
 const logoUrl = base => base ? `${base}.webp` : '';
+// logos the card database lacks, found once and saved into the app (logos/<set id>.webp)
+const LOCAL_LOGOS = new Set(["2011bw", "2012bw", "2014xy", "2015xy", "2016xy", "2017sm", "2018sm", "2019sm", "2021swsh", "2022swsh", "30th-c", "30th", "bog", "cel25cc", "me06", "rc", "sm3.5", "sm7.5", "sma", "sv05", "sve", "svp", "swsh10tg", "swsh11tg", "swsh12.5gg", "swsh12tg", "swsh4.5sv", "swsh9tg", "tk-ex-latia", "tk-ex-latio", "tk-ex-m", "tk-ex-p", "wp"]);
+const setLogoSrc = (id, logo) => LOCAL_LOGOS.has(id) ? `logos/${id}.webp` : logoUrl(logo);
 // some sets have no logo in the card database, or only a PNG: try PNG, then fall back to a name badge
 function logoFail(img) {
   const png = img.dataset.png; if (png && !img.dataset.tried) { img.dataset.tried = 1; img.src = png; return; }
@@ -377,7 +380,7 @@ async function buildShare(kind, scope) {
     const set = await getSet(scope), det = {};
     await pool(set.cards, 6, async c => { try { det[c.id] = await getCard(c.id); } catch {} });
     const m = computeSet(set, det, fx);
-    return { kind, owner, title: set.name, set: { name: set.name, logo: set.logo || '', serie: set.serie?.name || '' }, at: today(),
+    return { kind, owner, title: set.name, set: { name: set.name, logo: set.logo || '', logoSrc: LOCAL_LOGOS.has(set.id) ? new URL(`logos/${set.id}.webp`, location.href).href : set.logo ? set.logo + '.webp' : '', serie: set.serie?.name || '' }, at: today(),
       stats: { base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: r2(m.value), cards: m.rows.filter(r => r.ownedAny).length },
       cards: m.rows.map(r => ({ id: r.c.id, n: r.c.name, no: r.c.localId, img: r.c.image || '', v: r.vrows.map(v => [vShort(v), v.q, r2(v.pr?.aud)]) })) };
   }
@@ -590,7 +593,8 @@ function ring(p) {
 function setRow(id, name, logo, sum, count) {
   const m = sum?.master, b = sum?.base;
   const p = m && m[1] ? pct(m[0], m[1]) : 0;
-  const logoEl = `<div class="logo">${logo ? `<img src="${esc(logoUrl(logo))}" alt="" loading="lazy" data-png="${esc(logo)}.png" onerror="logoFail(this)">` : ''}${setBadge(name, logo)}</div>`;
+  const src = setLogoSrc(id, logo);
+  const logoEl = `<div class="logo">${src ? `<img src="${esc(src)}" alt="" loading="lazy" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}${setBadge(name, src)}</div>`;
   return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
     ${m ? ring(p) : logoEl}
     <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
@@ -666,7 +670,7 @@ async function viewSet(id, tok) {
       <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
       <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
       <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
-      ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" data-png="${esc(set.logo)}.png" data-name="${esc(set.name)}" onerror="logoFail(this)">` : `<span class="slogo-alt" data-name="${esc(set.name)}" hidden></span>`}
+      ${setLogoSrc(set.id, set.logo) ? `<img class="slogo" src="${esc(setLogoSrc(set.id, set.logo))}" alt="" ${LOCAL_LOGOS.has(set.id) ? '' : `data-png="${esc(set.logo)}.png"`} data-name="${esc(set.name)}" onerror="logoFail(this)">` : `<span class="slogo-alt" data-name="${esc(set.name)}" hidden></span>`}
       <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
       <h1 class="title">${esc(set.name)}</h1>
     </header>
