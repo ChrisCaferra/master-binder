@@ -1,0 +1,514 @@
+[
+ {
+  "id": "miscp",
+  "name": "Miscellaneous Promos",
+  "serie": "Miscellaneous",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "jumbo",
+  "name": "Jumbo cards",
+  "serie": "Miscellaneous",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "wp",
+  "name": "W Promotional",
+  "serie": "Base",
+  "tcgdexLogo": null,
+  "match": "basep Wizards Black Star Promos",
+  "saved": true
+ },
+ {
+  "id": "sp",
+  "name": "Sample",
+  "serie": "E-Card",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "bog",
+  "name": "Best of game",
+  "serie": "E-Card",
+  "tcgdexLogo": null,
+  "match": "bp Best of Game",
+  "saved": true
+ },
+ {
+  "id": "ex5.5",
+  "name": "Poké Card Creator Pack",
+  "serie": "EX",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "exu",
+  "name": "Unseen Forces Unown Collection",
+  "serie": "EX",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-ex-latia",
+  "name": "EX trainer Kit (Latias)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": "tk1a EX Trainer Kit Latias",
+  "saved": true
+ },
+ {
+  "id": "tk-ex-latio",
+  "name": "EX trainer Kit (Latios)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": "tk1b EX Trainer Kit Latios",
+  "saved": true
+ },
+ {
+  "id": "tk-ex-m",
+  "name": "EX trainer Kit 2 (Minun)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": "tk2b EX Trainer Kit 2 Minun",
+  "saved": true
+ },
+ {
+  "id": "tk-ex-p",
+  "name": "EX trainer Kit 2 (Plusle)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": "tk2a EX Trainer Kit 2 Plusle",
+  "saved": true
+ },
+ {
+  "id": "tk-dp-l",
+  "name": "DP trainer Kit (Lucario)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-dp-m",
+  "name": "DP trainer Kit (Manaphy)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-hs-g",
+  "name": "HS trainer Kit (Gyarados)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-hs-r",
+  "name": "HS trainer Kit (Raichu)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-bw-z",
+  "name": "BW trainer Kit (Zoroark)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-bw-e",
+  "name": "BW trainer Kit (Excadrill)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-n",
+  "name": "XY trainer Kit (Noivern)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-sy",
+  "name": "XY trainer Kit (Sylveon)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-b",
+  "name": "XY trainer Kit (Bisharp)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-w",
+  "name": "XY trainer Kit (Wigglytuff)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-latio",
+  "name": "XY trainer Kit (Latios)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-latia",
+  "name": "XY trainer Kit (Latias)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-su",
+  "name": "XY trainer Kit (Suicune)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-xy-p",
+  "name": "XY trainer Kit (Pikachu Libre)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-sm-r",
+  "name": "SM trainer Kit (Alolan Raichu)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "tk-sm-l",
+  "name": "SM trainer Kit (Lycanroc)",
+  "serie": "Trainer kits",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "rc",
+  "name": "Radiant Collection",
+  "serie": "Black & White",
+  "tcgdexLogo": null,
+  "match": "bw11 Legendary Treasures",
+  "saved": true
+ },
+ {
+  "id": "2011bw",
+  "name": "McDonald's Collection 2011",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd11 McDonald's Collection 2011",
+  "saved": true
+ },
+ {
+  "id": "2012bw",
+  "name": "McDonald's Collection 2012",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd12 McDonald's Collection 2012",
+  "saved": true
+ },
+ {
+  "id": "2014xy",
+  "name": "McDonald's Collection 2014",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd14 McDonald's Collection 2014",
+  "saved": true
+ },
+ {
+  "id": "2015xy",
+  "name": "McDonald's Collection 2015",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd15 McDonald's Collection 2015",
+  "saved": true
+ },
+ {
+  "id": "2016xy",
+  "name": "McDonald's Collection 2016",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd16 McDonald's Collection 2016",
+  "saved": true
+ },
+ {
+  "id": "2017sm",
+  "name": "McDonald's Collection 2017",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd17 McDonald's Collection 2017",
+  "saved": true
+ },
+ {
+  "id": "2018sm",
+  "name": "McDonald's Collection 2018",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd18 McDonald's Collection 2018",
+  "saved": true
+ },
+ {
+  "id": "2019sm",
+  "name": "McDonald's Collection 2019",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd19 McDonald's Collection 2019",
+  "saved": true
+ },
+ {
+  "id": "2021swsh",
+  "name": "McDonald's Collection 2021",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd21 McDonald's Collection 2021",
+  "saved": true
+ },
+ {
+  "id": "2022swsh",
+  "name": "McDonald's Collection 2022",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": "mcd22 McDonald's Collection 2022",
+  "saved": true
+ },
+ {
+  "id": "2023sv",
+  "name": "McDonald's Collection 2023",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "2024sv",
+  "name": "McDonald's Collection 2024",
+  "serie": "McDonald's Collection",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "xya",
+  "name": "Yellow A Alternate",
+  "serie": "XY",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "sm3.5",
+  "name": "Shining Legends",
+  "serie": "Sun & Moon",
+  "tcgdexLogo": null,
+  "match": "sm35 Shining Legends",
+  "saved": true
+ },
+ {
+  "id": "sm7.5",
+  "name": "Dragon Majesty",
+  "serie": "Sun & Moon",
+  "tcgdexLogo": null,
+  "match": "sm75 Dragon Majesty",
+  "saved": true
+ },
+ {
+  "id": "sma",
+  "name": "Hidden Fates Shiny Vault",
+  "serie": "Sun & Moon",
+  "tcgdexLogo": null,
+  "match": "sma Hidden Fates Shiny Vault",
+  "saved": true
+ },
+ {
+  "id": "swsh4.5sv",
+  "name": "Shining Fates Shiny Vault",
+  "serie": "Sword & Shield",
+  "tcgdexLogo": null,
+  "match": "swsh45sv Shining Fates Shiny Vault",
+  "saved": true
+ },
+ {
+  "id": "cel25cc",
+  "name": "Celebrations Classic Collection",
+  "serie": "Sword & Shield",
+  "tcgdexLogo": null,
+  "match": "cel25c Celebrations: Classic Collection",
+  "saved": true
+ },
+ {
+  "id": "swsh9tg",
+  "name": "Brilliant Stars Trainer Gallery",
+  "serie": "Sword & Shield",
+  "tcgdexLogo": null,
+  "match": "swsh9tg Brilliant Stars Trainer Gallery",
+  "saved": true
+ },
+ {
+  "id": "swsh10tg",
+  "name": "Astral Radiance Trainer Gallery",
+  "serie": "Sword & Shield",
+  "tcgdexLogo": null,
+  "match": "swsh10tg Astral Radiance Trainer Gallery",
+  "saved": true
+ },
+ {
+  "id": "swsh11tg",
+  "name": "Lost Origin Trainer Gallery",
+  "serie": "Sword & Shield",
+  "tcgdexLogo": null,
+  "match": "swsh11tg Lost Origin Trainer Gallery",
+  "saved": true
+ },
+ {
+  "id": "swsh12tg",
+  "name": "Silver Tempest Trainer Gallery",
+  "serie": "Sword & Shield",
+  "tcgdexLogo": null,
+  "match": "swsh12tg Silver Tempest Trainer Gallery",
+  "saved": true
+ },
+ {
+  "id": "swsh12.5gg",
+  "name": "Crown Zenith Galarian Gallery",
+  "serie": "Sword & Shield",
+  "tcgdexLogo": null,
+  "match": "swsh12pt5gg Crown Zenith Galarian Gallery",
+  "saved": true
+ },
+ {
+  "id": "sve",
+  "name": "Scarlet & Violet Energy",
+  "serie": "Scarlet & Violet",
+  "tcgdexLogo": null,
+  "match": "sve Scarlet & Violet Energies",
+  "saved": true
+ },
+ {
+  "id": "svp",
+  "name": "SVP Black Star Promos",
+  "serie": "Scarlet & Violet",
+  "tcgdexLogo": null,
+  "match": "svp Scarlet & Violet Black Star Promos",
+  "saved": true
+ },
+ {
+  "id": "mfb",
+  "name": "My First Battle",
+  "serie": "Scarlet & Violet",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "sv05",
+  "name": "Temporal Forces",
+  "serie": "Scarlet & Violet",
+  "tcgdexLogo": null,
+  "match": "sv5 Temporal Forces",
+  "saved": true
+ },
+ {
+  "id": "A3a",
+  "name": "Extradimensional Crisis",
+  "serie": "Pokémon TCG Pocket",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "A3b",
+  "name": "Eevee Grove",
+  "serie": "Pokémon TCG Pocket",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "B1a",
+  "name": "Crimson Blaze",
+  "serie": "Pokémon TCG Pocket",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "B2a",
+  "name": "Paldean Wonders",
+  "serie": "Pokémon TCG Pocket",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "mee",
+  "name": "Mega Evolution Energy",
+  "serie": "Mega Evolution",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "mep",
+  "name": "MEP Black Star Promos",
+  "serie": "Mega Evolution",
+  "tcgdexLogo": null,
+  "match": null,
+  "saved": false
+ },
+ {
+  "id": "30th-c",
+  "name": "30th Classic Collection",
+  "serie": "Mega Evolution",
+  "tcgdexLogo": null,
+  "match": "me55 30th Celebration",
+  "saved": true
+ },
+ {
+  "id": "30th",
+  "name": "30th Celebration",
+  "serie": "Mega Evolution",
+  "tcgdexLogo": null,
+  "match": "me55 30th Celebration",
+  "saved": true
+ },
+ {
+  "id": "me06",
+  "name": "Delta Reign",
+  "serie": "Mega Evolution",
+  "tcgdexLogo": null,
+  "match": "me6 Delta Reign",
+  "saved": true
+ }
+]
