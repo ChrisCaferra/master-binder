@@ -7,13 +7,14 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
       - run: |
-          for u in "dex-ids" "dex-ids/25" "dexIds/25" "cards?dexId=25" "cards?dexId=eq:25" "cards?name=pikachu" "cards/swsh4-188" "pokemon" ; do
-            body=$(curl -s -w ' HTTP%{http_code}' "https://api.tcgdex.net/v2/en/$u")
-            n=$(echo "$body" | head -c 300 | tr '\n' ' ' | tr -d '%')
-            cnt=$(echo "${body% HTTP*}" | python3 -c 'import sys,json
-try:
-  j=json.load(sys.stdin); print(len(j) if isinstance(j,list) else (len(j.get("cards",[])) if isinstance(j,dict) else "?"))
-except Exception as e: print("err")')
-            echo "::notice title=$u::count=$cnt ${n}"
-          done
+          cat > p.mjs <<'JS'
+          const B = 'https://api.tcgdex.net/v2/en/';
+          for (const u of ['dex-ids', 'dex-ids/25', 'dexIds/25', 'cards?dexId=25', 'cards?dexId=eq:25', 'cards?name=pikachu', 'cards?name=eq:Pikachu', 'cards/swsh4-188', 'pokemon', 'variants']) {
+            try { const r = await fetch(B + u); const t = await r.text(); let c = '?'; try { const j = JSON.parse(t); c = Array.isArray(j) ? j.length : (j.cards ? j.cards.length : Object.keys(j).join(',')); } catch {}
+              console.log(`::notice title=${u}::HTTP ${r.status} count=${c} ${t.slice(0, 260).replace(/[\r\n%]/g, ' ')}`); } catch (e) { console.log(`::notice title=${u}::ERR ${e.message}`); }
+          }
+          JS
+          node p.mjs
