@@ -1,0 +1,1629 @@
+/* Master Binder: Pokémon TCG master set tracker. Personal use.
+   Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
+   Collection lives in localStorage; API responses cached in IndexedDB. */
+{
+const API = 'https://api.tcgdex.net/v2/en';
+const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
+const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
+const DAY = 864e5;
+const TTL = { series: 3 * DAY, set: 3 * DAY, card: 1 * DAY, fx: 0.5 * DAY };
+const HIDE_SERIES = new Set(['tcgp']); // TCG Pocket is digital
+const BASE_VARIANTS = ['normal', 'holo', 'reverse', 'firstEdition', 'wPromo'];
+const VLABEL = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse holo', firstEdition: '1st edition', wPromo: 'W promo' };
+const VSHORT = { normal: 'N', holo: 'H', reverse: 'RH', firstEdition: '1st', wPromo: 'WP' };
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view');
+const audFmt = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
+const aud = v => v == null || isNaN(v) ? '–' : audFmt.format(v);
+const pct = (a, b) => b ? Math.floor(a / b * 1000) / 10 : 0;
+const normNum = s => String(s ?? '').trim().split('/')[0].replace(/^0+(?=.)/, '').toUpperCase();
+const normName = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
+const slug = s => normName(s).replace(/ /g, '-');
+
+/* ---------- toast ---------- */
+let toastT;
+function toast(msg, undo, label = 'Undo', ms) {
+  const t = $('#toast'); t.textContent = msg;
+  if (undo) { const b = document.createElement('button'); b.textContent = label; b.className = 'undo'; b.onclick = () => { undo(); t.classList.remove('show'); }; t.append(b); }
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms || (undo ? 4500 : 2600));
+}
+
+/* ---------- collection store (localStorage) ---------- */
+const KEY = 'mb.collection.v1';
+function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, want: {}, paid: {}, myShares: [], mons: {}, settings: { source: 'tcgplayer', fxOverride: null } }; }
+let S = blankStore();
+try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
+S.settings = Object.assign(blankStore().settings, S.settings || {});
+let saveT;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage is full or blocked'); } cloud.changed(); }, 150); }
+function qty(cardId, v) { return S.cards[cardId]?.[v] || 0; }
+function setQty(cardId, v, n) {
+  n = Math.max(0, Math.min(999, n | 0));
+  const c = S.cards[cardId] || (S.cards[cardId] = {});
+  if (n) c[v] = n; else delete c[v];
+  if (!Object.keys(c).length) delete S.cards[cardId];
+  // the home screen re-prices this card's set next time it opens (cards ticked off outside the set view, e.g. a Pokémon page)
+  { const sid = cardId.replace(/-[^-]+$/, ''), sm = S.summaries[sid]; if (sm) sm.vt = 0; valTried.delete(sid); }
+  save();
+}
+if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+
+/* ---------- IndexedDB cache ---------- */
+const idb = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('mb-cache', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q?.result); t.onerror = () => rej(t.error); }); };
+  return {
+    get: k => tx('readonly', s => s.get(k)).catch(() => undefined),
+    set: (k, v) => tx('readwrite', s => s.put(v, k)).catch(() => {}),
+    clear: () => tx('readwrite', s => s.clear()).catch(() => {}),
+  };
+})();
+const mem = new Map();
+async function cached(key, url, ttl, { force = false } = {}) {
+  const m = mem.get(key);
+  if (!force && m && Date.now() - m.t < ttl) return m.v;
+  const hit = await idb.get(key);
+  if (!force && hit && Date.now() - hit.t < ttl) { mem.set(key, hit); return hit.v; }
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const v = await r.json();
+    const rec = { t: Date.now(), v };
+    mem.set(key, rec); idb.set(key, rec);
+    return v;
+  } catch (e) {
+    if (hit) { mem.set(key, hit); return hit.v; } // stale is better than nothing offline
+    throw e;
+  }
+}
+
+/* ---------- API ---------- */
+async function getSeriesFull() {
+  const list = await cached('series', `${API}/series`, TTL.series);
+  const series = await pool(list.filter(s => !HIDE_SERIES.has(s.id)), 6, s => cached('serie:' + s.id, `${API}/series/${encodeURIComponent(s.id)}`, TTL.series).catch(() => null));
+  return series.filter(Boolean).sort((a, b) => String(b.releaseDate || '').localeCompare(String(a.releaseDate || '')));
+}
+const getSet = (id, force) => cached('set:' + id, `${API}/sets/${encodeURIComponent(id)}`, TTL.set, { force });
+const getCard = (id, force) => cached('card:' + id, `${API}/cards/${encodeURIComponent(id)}`, TTL.card, { force });
+async function getFx() {
+  if (S.settings.fxOverride) return { AUD: +S.settings.fxOverride, EUR: FX_FALLBACK.EUR * (+S.settings.fxOverride / FX_FALLBACK.AUD), date: 'manual', manual: true };
+  try { const j = await cached('fx', FX_URL, TTL.fx); return { AUD: j.rates.AUD, EUR: j.rates.EUR, date: j.date }; }
+  catch { return { ...FX_FALLBACK, date: 'offline estimate', fallback: true }; }
+}
+async function pool(items, n, fn, onEach) {
+  const out = new Array(items.length); let i = 0, done = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; try { out[k] = await fn(items[k], k); } catch { out[k] = null; } done++; onEach && onEach(done, items.length); }
+  }));
+  return out;
+}
+const imgUrl = (base, q = 'low') => base ? `${base}/${q}.webp` : '';
+const logoUrl = base => base ? `${base}.webp` : '';
+// logos the card database lacks, found once and saved into the app (logos/<set id>.webp)
+const LOCAL_LOGOS = new Set(["2011bw", "2012bw", "2014xy", "2015xy", "2016xy", "2017sm", "2018sm", "2019sm", "2021swsh", "2022swsh", "30th-c", "30th", "bog", "cel25cc", "me06", "rc", "sm3.5", "sm7.5", "sma", "sv05", "sve", "svp", "swsh10tg", "swsh11tg", "swsh12.5gg", "swsh12tg", "swsh4.5sv", "swsh9tg", "tk-ex-latia", "tk-ex-latio", "tk-ex-m", "tk-ex-p", "wp"]);
+const setLogoSrc = (id, logo) => LOCAL_LOGOS.has(id) ? `logos/${id}.webp` : logoUrl(logo);
+// some sets have no logo in the card database, or only a PNG: try PNG, then fall back to a name badge
+function logoFail(img) {
+  const png = img.dataset.png; if (png && !img.dataset.tried) { img.dataset.tried = 1; img.src = png; return; }
+  const box = img.parentElement, b = box?.querySelector('.ph');
+  if (img.classList.contains('slogo')) { const n = img.dataset.name; img.remove(); if (n && box) { box.insertAdjacentHTML('afterbegin', `<span class="slogo-alt" data-name="${esc(n)}" hidden></span>`); fillAltLogos(box); } return; }
+  if (b) b.hidden = false; img.remove(); if (box) fillAltLogos(box);
+}
+// second logo source for sets the card database has no logo for: the Pokémon TCG API's set list, matched by name
+const normSet = n => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/pokemon|tcg|&|and/g, '').replace(/[^a-z0-9]/g, '');
+let altLogoP = null;
+function altLogoMap() {
+  return altLogoP ||= (async () => {
+    let list = null;
+    try { const j = await cached('altsets', 'https://api.pokemontcg.io/v2/sets?select=name,images&pageSize=250', 7 * DAY); list = j?.data || j; } catch {}
+    if (!Array.isArray(list)) try { list = await cached('altsets2', 'https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/sets/en.json', 7 * DAY); } catch {}
+    const map = {}; for (const x of Array.isArray(list) ? list : []) if (x?.images?.logo && /^https:\/\/images\.pokemontcg\.io\//.test(x.images.logo)) map[normSet(x.name)] ||= x.images.logo;
+    return map;
+  })().catch(() => ({}));
+}
+async function fillAltLogos(root) {
+  const els = [...(root || document).querySelectorAll('.logo .ph:not([hidden])[data-name], .slogo-alt[data-name]')]; if (!els.length) return;
+  const map = await altLogoMap();
+  for (const el of els) {
+    const url = map[normSet(el.dataset.name)]; if (!url || !el.isConnected) continue;
+    if (el.classList.contains('slogo-alt')) el.outerHTML = `<img class="slogo" src="${esc(url)}" alt="">`;
+    else { el.hidden = true; el.insertAdjacentHTML('beforebegin', `<img src="${esc(url)}" alt="" loading="lazy" onerror="this.nextElementSibling.hidden=false;this.remove()">`); }
+  }
+}
+function setBadge(name, logo) {
+  const words = String(name || '').replace(/[^\p{L}\p{N}& ]/gu, ' ').split(/\s+/).filter(w => w && !/^(and|the|of|&)$/i.test(w));
+  const num = words.find(w => /^\d{2,}$/.test(w));
+  const txt = num || (words.length > 1 ? words.slice(0, 3).map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('') : (words[0] || '?').slice(0, 4).toUpperCase());
+  return `<span class="ph" data-name="${esc(name)}" ${logo ? 'hidden' : ''}>${esc(txt)}</span>`;
+}
+
+/* ---------- variants and prices ---------- */
+function variantsFor(cardId, detail, setId) {
+  const list = [];
+  const add = (key, label, custom) => { if (!list.some(v => v.key === key)) list.push({ key, label, custom: !!custom }); };
+  const v = detail?.variants;
+  const det = detail?.variants_detailed || detail?.variantsDetailed;
+  // some cards list a version that is really a different product (a deck or blister print with its own listing and
+  // no market price of its own), e.g. Pitch Black Spiritomb's "normal". The card's main listing is the one the
+  // priced versions share; a version tied to a different listing with no price of its own isn't part of the set.
+  const tp = d => d?.thirdParty?.tcgplayer;
+  const mainIds = Array.isArray(det) ? det.filter(d => tp(d) && d.pricing?.tcgplayer).map(tp) : [];
+  const mainId = mainIds.sort((a, b) => mainIds.filter(x => x === b).length - mainIds.filter(x => x === a).length)[0];
+  const isExtra = d => !!(mainId && tp(d) && tp(d) !== mainId && !d.pricing?.tcgplayer);
+  const onlyExtra = k => Array.isArray(det) && det.some(d => d?.type === k) && det.filter(d => d?.type === k).every(isExtra);
+  if (v) BASE_VARIANTS.forEach(k => v[k] && !onlyExtra(k) && add(k, VLABEL[k]));
+  // second-generation variant data: pick up stamped / patterned versions as extra slots
+  if (Array.isArray(det)) for (const d of det) {
+    if (!d || (d.size && d.size !== 'normal') || isExtra(d)) continue;
+    const base = BASE_VARIANTS.includes(d.type) ? d.type : null;
+    const extras = [d.subtype, ...(d.stamp || [])].filter(Boolean);
+    if (base && !extras.length) { add(base, VLABEL[base]); continue; }
+    const label = [...extras.map(x => String(x).replace(/[-_]/g, ' ')), VLABEL[base] || d.type || ''].join(' ').trim();
+    if (label) add('d:' + slug(label), label.charAt(0).toUpperCase() + label.slice(1));
+  }
+  if (!list.length) add('normal', VLABEL.normal);
+  // set-level pattern rules (e.g. Poké Ball reverse on commons to rares)
+  for (const rule of S.setRules[setId] || []) if (!rule.rarities?.length || rule.rarities.includes(detail?.rarity)) add(rule.key, rule.label, true);
+  for (const c of S.cardCustom[cardId] || []) add(c.key, c.label, true);
+  // never hide something the person owns
+  for (const k of Object.keys(S.cards[cardId] || {})) add(k, VLABEL[k] || S.names[k] || k.replace(/^[cd]:/, '').replace(/-/g, ' '), !VLABEL[k]);
+  return list;
+}
+const tcgKey = k => { const n = k.toLowerCase().replace(/[^a-z0-9]/g, ''); if (n.includes('reverse')) return 'reverse'; if (n.includes('1st') || n.includes('first')) return 'firstEdition'; if (n.includes('holo')) return 'holo'; if (n.includes('normal') || n.includes('unlimited')) return 'normal'; return null; };
+function priceFor(cardId, vkey, detail, fx) {
+  const ov = S.priceOverride[cardId + '|' + vkey];
+  if (ov != null && ov !== '') return { aud: +ov, src: 'manual' };
+  const p = detail?.pricing; if (!p) return null;
+  const tp = () => {
+    const t = p.tcgplayer; if (!t) return null;
+    for (const [k, o] of Object.entries(t)) {
+      if (!o || typeof o !== 'object' || tcgKey(k) !== vkey) continue;
+      const usd = o.marketPrice ?? o.midPrice ?? o.lowPrice;
+      if (usd != null) return { aud: usd * fx.AUD, src: 'TCGplayer', native: usd, unit: 'USD' };
+    }
+    return null;
+  };
+  const cm = () => {
+    const c = p.cardmarket; if (!c) return null;
+    if (!['normal', 'holo', 'reverse'].includes(vkey)) return null;
+    const eur = vkey === 'reverse' ? (c['trend-holo'] ?? c['avg7-holo'] ?? c['avg-holo']) : (c.trend ?? c.avg7 ?? c.avg);
+    if (eur == null || !eur) return null;
+    return { aud: eur / fx.EUR * fx.AUD, src: 'Cardmarket', native: eur, unit: 'EUR' };
+  };
+  return S.settings.source === 'cardmarket' ? (cm() || tp()) : (tp() || cm());
+}
+
+/* ---------- history (daily snapshots kept on this device) ---------- */
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function pushPoint(arr, v, max) { const d = today(); v = Math.round(v * 100) / 100; if (arr.length && arr[arr.length - 1][0] === d) arr[arr.length - 1][1] = v; else arr.push([d, v]); while (arr.length > max) arr.shift(); return arr; }
+function recordPrice(key, v) { if (v == null || isNaN(v)) return; S.ph[key] = pushPoint(S.ph[key] || [], v, 400); }
+function sparkSVG(points, h = 44) {
+  if (!points || points.length < 2) return '';
+  const vs = points.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1, n = points.length - 1;
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${(i / n * 300).toFixed(1)} ${(h - 4 - (p[1] - lo) / span * (h - 8)).toFixed(1)}`).join(' ');
+  const id = 'g' + Math.random().toString(36).slice(2, 7);
+  return `<svg class="spark" viewBox="0 0 300 ${h}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".6" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient></defs><path d="${d}" fill="none" stroke="url(#${id})" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+/* ---------- price history chart (card sheet) ---------- */
+const RANGES = [['7D', 7], ['1M', 30], ['3M', 91], ['1Y', 365], ['All', 1e5]];
+const fmtDay = (s, long) => new Date(s + 'T00:00').toLocaleDateString('en-AU', long ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+function drawPriceChart(box, cardId, priced, d, fx, pc) {
+  if (!box) return;
+  const cur = priced.find(x => x.v.key === pc.v) || priced[0];
+  const all = (S.ph[cardId + '|' + pc.v] || []).filter(p => p[1] != null);
+  const days = RANGES.find(r => r[0] === pc.range)[1];
+  const cut = new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
+  let pts = all.filter(p => p[0] >= cut);
+  if (pts.length < 2 && all.length >= 2) pts = all.slice(-2);
+  const now = cur?.pr?.aud ?? (all.length ? all[all.length - 1][1] : null);
+  const cm = d?.pricing?.cardmarket, eurAud = v => v / fx.EUR * fx.AUD;
+  const cmRow = cm && ['normal', 'holo', 'reverse'].includes(pc.v) ? (pc.v === 'reverse' ? [cm['avg7-holo'], cm['avg30-holo']] : [cm.avg7, cm.avg30]) : null;
+  const tabs = priced.filter(x => x.pr || (S.ph[cardId + '|' + x.v.key] || []).length);
+  const delta = pts.length >= 2 ? { abs: pts[pts.length - 1][1] - pts[0][1], from: pts[0][0] } : null;
+  if (delta) delta.pct = pts[0][1] ? delta.abs / pts[0][1] * 100 : 0;
+  const dCls = !delta || Math.abs(delta.abs) < 0.005 ? 'flat' : delta.abs > 0 ? 'up' : 'down';
+  const deltaTxt = delta ? `${dCls === 'flat' ? '' : dCls === 'up' ? '▲ ' : '▼ '}${aud(Math.abs(delta.abs))} (${Math.abs(delta.pct).toFixed(1)}%) <span>since ${esc(fmtDay(delta.from))}</span>` : '';
+  const vals = pts.map(p => p[1]), lo = vals.length ? Math.min(...vals) : null, hi = vals.length ? Math.max(...vals) : null;
+  box.innerHTML = `
+    <div class="pc-head">
+      <div><div class="pc-lbl" id="pc-lbl">${esc(cur ? vShort(cur.v) : '')} market price</div>
+        <div class="pc-val num" id="pc-val">${now != null ? aud(now) : 'No price'}</div>
+        <div class="pc-delta ${dCls}" id="pc-delta">${deltaTxt}</div></div>
+      ${tabs.length > 1 ? `<div class="pc-vtabs" role="group" aria-label="Version">${tabs.map(x => `<button data-pcv="${esc(x.v.key)}" aria-pressed="${x.v.key === pc.v}" aria-label="${esc(x.v.label)}">${esc(vShort(x.v))}</button>`).join('')}</div>` : ''}
+    </div>
+    ${all.length >= 2 ? `<div class="pc-plot" id="pc-plot"></div>
+    <div class="pc-ranges" role="group" aria-label="Time range">${RANGES.map(([k]) => `<button data-pcr="${k}" aria-pressed="${k === pc.range}">${k}</button>`).join('')}</div>
+    <div class="pc-stats"><div><span>Low</span><b class="num">${aud(lo)}</b></div><div><span>High</span><b class="num">${aud(hi)}</b></div>${cmRow && (cmRow[0] || cmRow[1]) ? `<div><span>Cardmarket 30d</span><b class="num">${cmRow[1] ? aud(eurAud(cmRow[1])) : '–'}</b></div>` : `<div><span>Tracked</span><b class="num">${all.length} days</b></div>`}</div>`
+    : `<div class="pc-empty"><div class="pc-ghost" aria-hidden="true"></div><p><b>History starts today.</b> The app saves this card's price every day, and the chart fills in from tomorrow.</p>
+      ${cmRow && (cmRow[0] || cmRow[1]) ? `<div class="pc-stats"><div><span>Cardmarket 7d avg</span><b class="num">${cmRow[0] ? aud(eurAud(cmRow[0])) : '–'}</b></div><div><span>Cardmarket 30d avg</span><b class="num">${cmRow[1] ? aud(eurAud(cmRow[1])) : '–'}</b></div></div>` : ''}</div>`}`;
+  box.onclick = e => {
+    const v = e.target.closest('[data-pcv]'), r = e.target.closest('[data-pcr]');
+    if (v) { pc.v = v.dataset.pcv; drawPriceChart(box, cardId, priced, d, fx, pc); }
+    if (r) { pc.range = r.dataset.pcr; drawPriceChart(box, cardId, priced, d, fx, pc); }
+  };
+  const plot = $('#pc-plot'); if (!plot || pts.length < 2) return;
+  const W = plot.clientWidth || 320, H = 150, pad = 8, t0 = +new Date(pts[0][0]), t1 = +new Date(pts[pts.length - 1][0]) || t0 + 1;
+  const span = hi - lo || Math.max(hi * 0.1, 1), ylo = lo - span * 0.12, yhi = hi + span * 0.12;
+  const X = p => (t1 === t0 ? 0 : (+new Date(p[0]) - t0) / (t1 - t0)) * W, Y = v => pad + (1 - (v - ylo) / (yhi - ylo)) * (H - pad * 2);
+  const xy = pts.map(p => [X(p), Y(p[1])]);
+  // smooth line through the points (monotone-ish cubic)
+  let path = `M${xy[0][0].toFixed(1)} ${xy[0][1].toFixed(1)}`;
+  for (let i = 1; i < xy.length; i++) { const [x0, y0] = xy[i - 1], [x1, y1] = xy[i], mx = (x0 + x1) / 2; path += ` C${mx.toFixed(1)} ${y0.toFixed(1)} ${mx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`; }
+  const area = `${path} L${W} ${H} L0 ${H} Z`, base = Y(pts[0][1]);
+  plot.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-label="Price chart from ${esc(fmtDay(pts[0][0]))} to ${esc(fmtDay(pts[pts.length - 1][0]))}, low ${aud(lo)}, high ${aud(hi)}" role="img">
+      <defs><linearGradient id="pcl" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".55" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient>
+        <linearGradient id="pca" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7afcff" stop-opacity=".22"/><stop offset="1" stop-color="#7afcff" stop-opacity="0"/></linearGradient></defs>
+      <line x1="0" x2="${W}" y1="${base.toFixed(1)}" y2="${base.toFixed(1)}" class="pc-base"/>
+      <path d="${area}" fill="url(#pca)"/>
+      <path d="${path}" fill="none" stroke="url(#pcl)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="${xy[xy.length - 1][0].toFixed(1)}" cy="${xy[xy.length - 1][1].toFixed(1)}" r="4" class="pc-end"/>
+      <g id="pc-cross" style="display:none"><line y1="0" y2="${H}" class="pc-xl"/><circle r="5" class="pc-dot"/></g>
+    </svg><div class="pc-axis"><span>${esc(fmtDay(pts[0][0]))}</span><span>${esc(fmtDay(pts[pts.length - 1][0]))}</span></div>`;
+  const cross = plot.querySelector('#pc-cross'), lbl = $('#pc-lbl'), val = $('#pc-val'), dl = $('#pc-delta');
+  const restore = () => { cross.style.display = 'none'; lbl.textContent = `${cur ? vShort(cur.v) : ''} market price`; val.textContent = now != null ? aud(now) : 'No price'; dl.innerHTML = deltaTxt; dl.className = 'pc-delta ' + dCls; };
+  const scrub = e => {
+    const r = plot.getBoundingClientRect(), x = Math.min(W, Math.max(0, e.clientX - r.left));
+    let k = 0; for (let i = 1; i < xy.length; i++) if (Math.abs(xy[i][0] - x) < Math.abs(xy[k][0] - x)) k = i;
+    cross.style.display = ''; cross.querySelector('line').setAttribute('x1', xy[k][0]); cross.querySelector('line').setAttribute('x2', xy[k][0]);
+    cross.querySelector('circle').setAttribute('cx', xy[k][0]); cross.querySelector('circle').setAttribute('cy', xy[k][1]);
+    lbl.textContent = fmtDay(pts[k][0], true); val.textContent = aud(pts[k][1]);
+    const ch = pts[k][1] - pts[0][1], c = Math.abs(ch) < 0.005 ? 'flat' : ch > 0 ? 'up' : 'down';
+    dl.className = 'pc-delta ' + c; dl.innerHTML = k ? `${c === 'flat' ? '' : c === 'up' ? '▲ ' : '▼ '}${aud(Math.abs(ch))} <span>from ${esc(fmtDay(pts[0][0]))}</span>` : '<span>Start of range</span>';
+  };
+  plot.onpointerdown = e => { plot.setPointerCapture?.(e.pointerId); scrub(e); };
+  plot.onpointermove = scrub;
+  plot.onpointerup = plot.onpointerleave = plot.onpointercancel = restore;
+}
+
+function deltaSince(points, days) {
+  if (!points || points.length < 2) return null;
+  const cut = new Date(Date.now() - days * DAY); const cs = `${cut.getFullYear()}-${String(cut.getMonth() + 1).padStart(2, '0')}-${String(cut.getDate()).padStart(2, '0')}`;
+  const base = [...points].reverse().find(p => p[0] <= cs) || points[0];
+  const now = points[points.length - 1][1];
+  return { abs: now - base[1], pct: base[1] ? (now - base[1]) / base[1] * 100 : 0, from: base[0] };
+}
+
+/* ---------- set model ---------- */
+function isBase(card, set) { return /^\d+$/.test(card.localId) && parseInt(card.localId, 10) <= (set.cardCount?.official || 0); }
+function computeSet(set, details, fx) {
+  let baseOwned = 0, baseTotal = 0, mOwned = 0, mTotal = 0, value = 0, missingValue = 0;
+  const rows = set.cards.map(c => {
+    const d = details[c.id];
+    const vs = variantsFor(c.id, d, c.setId || set.id);
+    let ownedAny = false, ownedAll = true, best = null, ownedBest = null;
+    const vrows = vs.map(v => {
+      const q = qty(c.id, v.key), pr = priceFor(c.id, v.key, d, fx);
+      if (q) { ownedAny = true; if (pr) { value += pr.aud * q; if (ownedBest == null || pr.aud > ownedBest) ownedBest = pr.aud; } } else { ownedAll = false; if (pr) missingValue += pr.aud; }
+      if (pr && (best == null || pr.aud > best)) best = pr.aud;
+      mTotal++; if (q) mOwned++;
+      return { ...v, q, pr };
+    });
+    if (isBase(c, set)) { baseTotal++; if (ownedAny) baseOwned++; }
+    return { c, d, vrows, ownedAny, ownedAll, best, ownedBest };
+  });
+  if (!baseTotal) { baseTotal = set.cardCount?.official || rows.length; baseOwned = rows.filter(r => r.ownedAny).length; }
+  return { rows, baseOwned, baseTotal, mOwned, mTotal, value, missingValue };
+}
+const topOf = m => m.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b.ownedBest ?? -1) - (a.ownedBest ?? -1)).slice(0, 5)
+  .map(r => ({ id: r.c.id, name: r.c.name, image: r.c.image, aud: r.ownedBest }));
+function storeSummary(set, m, complete) {
+  const top = topOf(m);
+  S.summaries[set.id] = { name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: m.value, complete, top, t: Date.now(), vt: complete ? Date.now() : S.summaries[set.id]?.vt };
+  if (complete) for (const r of m.rows) for (const v of r.vrows) if (v.q && v.pr && v.pr.src !== 'manual') recordPrice(r.c.id + '|' + v.key, v.pr.aud);
+  save();
+}
+
+/* ---------- want list, paid prices, movers, share links ---------- */
+const GRADES = ['Raw', 'PSA 10', 'PSA 9', 'PSA 8', 'PSA 7', 'BGS 10', 'BGS 9.5', 'BGS 9', 'CGC 10', 'CGC 9.5', 'CGC 9', 'Other graded'];
+const setOf = id => id.replace(/-[^-]+$/, '');
+const keyShort = vkey => vShort({ key: vkey, label: VLABEL[vkey] || S.names?.[vkey] || vkey });
+const lastPrice = key => { const ov = S.priceOverride[key]; if (ov != null && ov !== '') return +ov; const h = S.ph[key]; return h?.length ? h[h.length - 1][1] : null; };
+function paidSummary() {
+  let paid = 0, value = 0, n = 0;
+  for (const [k, pd] of Object.entries(S.paid || {})) {
+    if (pd?.paid == null) continue; const [id, v] = k.split('|'); const q = qty(id, v); if (!q) continue;
+    const pr = lastPrice(k); if (pr == null) continue;
+    paid += pd.paid * q; value += pr * q; n += q;
+  }
+  return n ? { paid, value, pl: value - paid, pct: paid ? (value - paid) / paid * 100 : 0, n } : null;
+}
+function movers() {
+  const out = [];
+  for (const [id, vs] of Object.entries(S.cards)) for (const [v, q] of Object.entries(vs)) {
+    if (!q) continue; const h = S.ph[id + '|' + v]; if (!h || h.length < 2) continue;
+    const dl = deltaSince(h, 7); if (!dl || dl.from === h[h.length - 1][0] || Math.abs(dl.pct) < 0.5 || Math.abs(dl.abs) < 0.05) continue;
+    out.push({ id, v, now: h[h.length - 1][1], ...dl });
+  }
+  out.sort((a, b) => b.pct - a.pct);
+  return { up: out.filter(x => x.pct > 0).slice(0, 3), down: out.filter(x => x.pct < 0).reverse().slice(0, 3) };
+}
+async function wantRows(fx) {
+  const ids = Object.keys(S.want || {}); const rows = [];
+  await pool(ids, 6, async id => {
+    const w = S.want[id]; let d = null; try { d = await getCard(id); } catch {}
+    const pr = priceFor(id, w.v, d, fx); if (pr && pr.src !== 'manual') recordPrice(id + '|' + w.v, pr.aud);
+    rows.push({ id, w, d, pr, name: d?.name || w.name || id, image: d?.image || w.image || '', set: d?.set?.name || '', hit: w.target != null && pr && pr.aud <= w.target });
+  });
+  return rows.sort((a, b) => (b.hit - a.hit) || (a.w.at || '').localeCompare(b.w.at || ''));
+}
+async function fillHomeExtras(fx, tok) {
+  const box = $('#extras'); if (!box) return;
+  const mv = movers(), want = await wantRows(fx);
+  const metaIds = [...new Set([...mv.up, ...mv.down].map(x => x.id))]; const meta = {};
+  await pool(metaIds, 6, async id => { try { meta[id] = await getCard(id); } catch {} });
+  if (tok !== routeToken) return;
+  const hits = want.filter(r => r.hit);
+  const mrow = x => { const d = meta[x.id]; const c = x.abs > 0 ? 'up' : 'down'; return `<button class="mover" data-card="${esc(x.id)}"><span class="mthumb">${artImg(d?.image, 'low')}</span><span class="mname">${esc(d?.name || x.id)}<span class="small">${esc(keyShort(x.v))} · ${aud(x.now)}</span></span><span class="mchg ${c}">${c === 'up' ? '▲' : '▼'} ${Math.abs(x.pct).toFixed(1)}%</span></button>`; };
+  box.innerHTML = `
+    ${hits.length ? `<button class="alertbar" data-jump="want"><b>🔔 ${hits.length} want list ${hits.length === 1 ? 'card is' : 'cards are'} under your price</b><span>${hits.slice(0, 2).map(r => esc(r.name)).join(', ')}${hits.length > 2 ? ' and more' : ''}</span></button>` : ''}
+    ${mv.up.length || mv.down.length ? `<div class="sec"><h2>Movers this week</h2><span class="small">Your cards</span></div>
+      <div class="movers">${mv.up.length ? `<div class="mcol"><div class="mhd up">Up</div>${mv.up.map(mrow).join('')}</div>` : ''}${mv.down.length ? `<div class="mcol"><div class="mhd down">Down</div>${mv.down.map(mrow).join('')}</div>` : ''}</div>` : ''}
+    <div class="sec" id="want"><h2>Want list</h2>${want.length ? '<button id="sharewant">Share</button>' : ''}</div>
+    ${want.length ? `<div class="wantlist">${want.map(r => `<button class="wrow ${r.hit ? 'hit' : ''}" data-card="${esc(r.id)}"><span class="mthumb">${artImg(r.image, 'low')}</span>
+        <span class="mname">${esc(r.name)}<span class="small">${esc(r.set)}${r.set ? ' · ' : ''}${esc(keyShort(r.w.v))}</span></span>
+        <span class="wprice"><b class="num">${r.pr ? aud(r.pr.aud) : '–'}</b><span class="small">${r.w.target != null ? (r.hit ? 'under ' : 'alert under ') + aud(r.w.target) : 'no alert set'}</span></span></button>`).join('')}</div>`
+      : `<div class="wempty">Tap <b>♡ Want</b> on any card to track it here. Set a price and the app flags it when the market drops under it.</div>`}`;
+  box.onclick = e => {
+    const c = e.target.closest('[data-card]'); if (c) { openCard(c.dataset.card, null, null, fx, () => route()); return; }
+    if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' });
+    if (e.target.closest('#sharewant')) openShare('want', '', 'Want list');
+  };
+  // one toast per card per day for new price hits
+  const seen = (S.seen ||= {}).alerted ||= {}, t = today(), fresh = hits.filter(r => seen[r.id] !== t);
+  if (fresh.length) { fresh.forEach(r => seen[r.id] = t); save(); toast(fresh.length === 1 ? `Price alert: ${fresh[0].name} is ${aud(fresh[0].pr.aud)}` : `Price alert: ${fresh.length} want list cards are under your price`); }
+}
+
+// shares: read-only snapshots anyone with the link can open; revoking deletes them
+const shareUrl = id => location.origin + location.pathname.replace(/[^/]*$/, '') + 'share.html?s=' + encodeURIComponent(id);
+const newShareId = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); return [...a].map(b => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join(''); };
+async function buildShare(kind, scope) {
+  const fx = await getFx(), r2 = v => v == null ? null : Math.round(v * 100) / 100;
+  const owner = (S.settings.shareName || '').trim();
+  if (kind === 'set') {
+    const set = await getSet(scope), det = {};
+    await pool(set.cards, 6, async c => { try { det[c.id] = await getCard(c.id); } catch {} });
+    const m = computeSet(set, det, fx);
+    return { kind, owner, title: set.name, set: { name: set.name, logo: set.logo || '', logoSrc: LOCAL_LOGOS.has(set.id) ? new URL(`logos/${set.id}.webp`, location.href).href : set.logo ? set.logo + '.webp' : '', serie: set.serie?.name || '' }, at: today(),
+      stats: { base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: r2(m.value), cards: m.rows.filter(r => r.ownedAny).length },
+      cards: m.rows.map(r => ({ id: r.c.id, n: r.c.name, no: r.c.localId, img: r.c.image || '', v: r.vrows.map(v => [vShort(v), v.q, r2(v.pr?.aud)]) })) };
+  }
+  if (kind === 'want') {
+    const rows = await wantRows(fx);
+    return { kind, owner, title: 'Want list', at: today(), stats: { cards: rows.length },
+      cards: rows.map(r => ({ id: r.id, n: r.name, no: r.d?.localId || '', img: r.image, s: r.set, v: [[keyShort(r.w.v), 0, r2(r.pr?.aud)]], t: r.w.target })) };
+  }
+  const ids = Object.keys(S.cards).filter(id => Object.values(S.cards[id]).some(q => q > 0)), det = {};
+  await pool(ids, 6, async id => { try { det[id] = await getCard(id); } catch {} });
+  let value = 0, count = 0;
+  const cards = ids.map(id => {
+    const d = det[id], vs = variantsFor(id, d, setOf(id)).filter(v => qty(id, v.key));
+    const v = vs.map(x => { const pr = priceFor(id, x.key, d, fx), q = qty(id, x.key); if (pr) value += pr.aud * q; count += q; return [vShort(x), q, r2(pr?.aud)]; });
+    return { id, n: d?.name || id, no: d?.localId || '', img: d?.image || '', s: d?.set?.name || '', v, top: Math.max(0, ...v.map(x => x[2] || 0)) };
+  }).sort((a, b) => b.top - a.top);
+  return { kind, owner, title: 'Collection', at: today(), stats: { cards: count, unique: cards.length, sets: new Set(ids.map(setOf)).size, value: r2(value) }, cards };
+}
+let shareRefreshT = 0;
+async function refreshShares(force) {
+  if (!S.myShares?.length || !cloud.status().signedIn) return;
+  if (!force && Date.now() - shareRefreshT < 5 * 60e3) return;
+  shareRefreshT = Date.now();
+  for (const sh of S.myShares) { const data = await buildShare(sh.kind, sh.scope); await cloud.shares.save({ id: sh.id, kind: sh.kind, scope: sh.scope || null, title: data.title, data }); }
+}
+function openShare(kind, scope, title) {
+  const st = cloud.status();
+  if (!st.enabled || !st.signedIn) { toast('Sign in to Cloud backup first, then you can share'); location.hash = '#/settings'; return; }
+  const existing = (S.myShares || []).find(x => x.kind === kind && (x.scope || '') === (scope || ''));
+  const draw = (sh, busy) => {
+    sheetBody.innerHTML = `<div class="sharebox"><h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 6px">Share ${esc(title.toLowerCase() === 'collection' ? 'your collection' : title)}</h2>
+      <p class="sub" style="margin-bottom:14px">Friends get a read-only page with the cards, versions and values. Nothing else in your account is shared, and you can switch the link off any time.</p>
+      <label class="shname">Show my name as<input type="text" id="shname" maxlength="30" placeholder="e.g. Chris" value="${esc(S.settings.shareName || '')}"></label>
+      ${sh ? `<div class="shlink"><span>${esc(shareUrl(sh.id))}</span></div>
+        <div class="row"><button class="btn pri" id="shgo">${navigator.share ? 'Share link' : 'Copy link'}</button>${navigator.share ? '<button class="btn" id="shcopy">Copy</button>' : ''}<a class="btn ghost" href="${esc(shareUrl(sh.id))}" target="_blank" rel="noopener">Open</a></div>
+        <div class="row" style="margin-top:14px"><button class="btn" id="shupd" ${busy ? 'disabled' : ''}>${busy ? 'Updating…' : 'Update now'}</button><button class="btn ghost danger" id="shoff">Turn off link</button></div>
+        <p class="small" style="margin-top:10px">It updates on its own when your collection syncs.</p>`
+      : `<button class="btn pri" id="shmake" ${busy ? 'disabled' : ''}>${busy ? 'Making your link…' : 'Create share link'}</button>`}</div>`;
+  };
+  openSheet('', null); let sh = existing; draw(sh);
+  const saveName = () => { const v = ($('#shname')?.value || '').trim(); if (v !== (S.settings.shareName || '')) { S.settings.shareName = v; save(); } };
+  sheetBody.onclick = async e => {
+    const id = e.target.id;
+    try {
+      if (id === 'shmake' || id === 'shupd') {
+        saveName(); draw(sh, true);
+        const s2 = sh || { id: newShareId(), kind, scope: scope || '' };
+        const data = await buildShare(kind, scope); await cloud.shares.save({ id: s2.id, kind, scope: scope || null, title: data.title, data });
+        if (!sh) { (S.myShares ||= []).push(s2); save(); sh = s2; }
+        draw(sh); toast(id === 'shmake' ? 'Share link ready' : 'Share updated');
+      }
+      if (id === 'shgo') { if (navigator.share) await navigator.share({ title: `${S.settings.shareName ? S.settings.shareName + "'s " : ''}${title === 'Collection' ? 'Pokémon collection' : title}`, url: shareUrl(sh.id) }).catch(() => {}); else { await navigator.clipboard.writeText(shareUrl(sh.id)); toast('Link copied'); } }
+      if (id === 'shcopy') { await navigator.clipboard.writeText(shareUrl(sh.id)); toast('Link copied'); }
+      if (id === 'shoff') { await cloud.shares.remove(sh.id); S.myShares = S.myShares.filter(x => x.id !== sh.id); save(); sh = null; draw(sh); toast('Link turned off. It no longer opens.'); }
+    } catch (err) { draw(sh); toast('Sharing failed: ' + err.message); }
+  };
+  sheetBody.onchange = e => { if (e.target.id === 'shname') saveName(); };
+}
+function sharesPanelHTML() {
+  const list = S.myShares || [];
+  return `<h2>Share with friends</h2><p>Send a read-only link to your collection, a set or your want list. Turn any link off and it stops working straight away.</p>
+    ${list.length ? `<ul class="shlist">${list.map(x => `<li><span><b>${esc(x.kind === 'set' ? (S.summaries[x.scope]?.name || x.scope) : x.kind === 'want' ? 'Want list' : 'Collection')}</b><span class="small">${x.kind === 'set' ? 'Set' : 'Link'}</span></span><button class="linkbtn" data-shopen="${esc(x.kind)}|${esc(x.scope || '')}">Manage</button></li>`).join('')}</ul>` : ''}
+    <div class="row"><button class="btn pri" data-shopen="collection|">Share my collection</button><button class="btn" data-shopen="want|">Share want list</button></div>
+    <p class="small" style="margin-top:8px">To share one set, open it and tap ⋯.</p>`;
+}
+
+/* ---------- binder page view: the set laid out in pockets, in order ---------- */
+const POCKETS = { 4: [2, 2], 9: [3, 3], 12: [4, 3] };
+const binderUI = (() => { try { return Object.assign({ size: 9, mode: 'master' }, JSON.parse(localStorage.getItem('mb-binder') || '{}')); } catch { return { size: 9, mode: 'master' }; } })();
+async function viewSetBinder(id, tok) {
+  view.innerHTML = '<p class="loading">Opening binder…</p>';
+  const [set, fx] = await Promise.all([getSet(id), getFx()]);
+  if (tok !== routeToken) return;
+  const details = {};
+  await pool(set.cards, 6, async c => { try { details[c.id] = await getCard(c.id); } catch {} });
+  if (tok !== routeToken) return;
+  let page = 0;
+  const slotsFor = () => {
+    const m = computeSet(set, details, fx);
+    return binderUI.mode === 'base'
+      ? m.rows.map(r => ({ c: r.c, own: r.ownedAny, tag: r.ownedAny ? r.vrows.filter(v => v.q).map(v => vShort(v)).join(' ') : '', full: r.ownedAll }))
+      : m.rows.flatMap(r => r.vrows.map(v => ({ c: r.c, own: !!v.q, tag: vShort(v), q: v.q })));
+  };
+  view.innerHTML = `
+    <div class="bv-top">
+      <a class="bv-back" href="#/set/${encodeURIComponent(set.id)}" aria-label="Back to ${esc(set.name)}">‹</a>
+      <div class="bv-ttl"><b>${esc(set.name)}</b><span class="small" id="bv-count"></span></div>
+    </div>
+    <div class="bv-ctl">
+      <div class="fseg bv-seg" role="group" aria-label="Pockets per page">${[4, 9, 12].map(n => `<button data-size="${n}">${n} pocket</button>`).join('')}</div>
+      <div class="fseg bv-seg" role="group" aria-label="What goes in the binder">${[['base', 'One per card'], ['master', 'Every version']].map(([k, l]) => `<button data-mode="${k}">${l}</button>`).join('')}</div>
+    </div>
+    <div class="bv-pages" id="bv-pages"></div>
+    <div class="bv-nav"><button class="iconbtn" id="bv-prev" aria-label="Previous page">‹</button><span id="bv-pg" class="num"></span><button class="iconbtn" id="bv-next" aria-label="Next page">›</button></div>`;
+  const pagesEl = $('#bv-pages');
+  const draw = keep => {
+    const slots = slotsFor(), per = binderUI.size, [cols, rows] = POCKETS[per], n = Math.max(1, Math.ceil(slots.length / per));
+    const filled = slots.filter(s => s.own).length;
+    $('#bv-count').textContent = `${filled} of ${slots.length} pockets filled · ${n} pages`;
+    document.querySelectorAll('[data-size]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.size === per));
+    document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === binderUI.mode));
+    pagesEl.style.setProperty('--cols', cols); pagesEl.style.setProperty('--rows', rows);
+    pagesEl.innerHTML = Array.from({ length: n }, (_, p) => {
+      const pg = slots.slice(p * per, p * per + per);
+      while (pg.length < per) pg.push(null);
+      const done = pg.filter(s => s?.own).length, real = pg.filter(Boolean).length;
+      return `<section class="bv-page ${p % 2 ? 'right' : 'left'}" data-page="${p}" aria-label="Page ${p + 1}">
+        <div class="bv-ph"><span>Page ${p + 1}</span><span>${done}/${real}</span></div>
+        <div class="bv-grid">${pg.map(s => !s ? '<div class="bv-pocket empty"></div>' : `<button class="bv-pocket ${s.own ? 'own' : 'miss'}" data-card="${esc(s.c.id)}" aria-label="${esc(s.c.name)} number ${esc(s.c.localId)} ${esc(s.tag || '')}, ${s.own ? 'owned' : 'missing'}">
+            ${s.c.image ? artImg(s.c.image) : `<span class="noimg">${esc(s.c.name)}</span>`}
+            <span class="bv-no">${esc(s.c.localId)}${binderUI.mode === 'master' && s.tag && s.tag !== 'N' ? ' ' + esc(s.tag) : ''}</span>${s.q > 1 ? `<span class="bv-q">×${s.q}</span>` : ''}</button>`).join('')}</div></section>`;
+    }).join('');
+    if (!keep) { page = 0; pagesEl.scrollLeft = 0; } else go(page, true);
+    label();
+  };
+  const pageW = () => pagesEl.querySelector('.bv-page')?.getBoundingClientRect().width + 16 || pagesEl.clientWidth;
+  const count = () => pagesEl.querySelectorAll('.bv-page').length;
+  const go = (p, instant) => { page = Math.max(0, Math.min(count() - 1, p)); pagesEl.scrollTo({ left: page * pageW(), behavior: instant ? 'auto' : 'smooth' }); label(); };
+  const label = () => { const n = count(), two = pagesEl.clientWidth > pageW() * 1.6; $('#bv-pg').textContent = two && page + 1 < n ? `Pages ${page + 1}–${page + 2} of ${n}` : `Page ${page + 1} of ${n}`; $('#bv-prev').disabled = page === 0; $('#bv-next').disabled = page >= n - (two ? 2 : 1); };
+  let st; pagesEl.addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => { page = Math.round(pagesEl.scrollLeft / pageW()); label(); }, 80); });
+  const onClick = e => {
+    if (tok !== routeToken) return view.removeEventListener('click', onClick);
+    const sz = e.target.closest('[data-size]'), md = e.target.closest('[data-mode]');
+    if (sz || md) { if (sz) binderUI.size = +sz.dataset.size; if (md) binderUI.mode = md.dataset.mode; try { localStorage.setItem('mb-binder', JSON.stringify(binderUI)); } catch {} draw(); return; }
+    if (e.target.closest('#bv-prev')) go(page - (pagesEl.clientWidth > pageW() * 1.6 ? 2 : 1));
+    if (e.target.closest('#bv-next')) go(page + (pagesEl.clientWidth > pageW() * 1.6 ? 2 : 1));
+    const c = e.target.closest('.bv-pocket[data-card]'); if (c) openCard(c.dataset.card, set, details, fx, () => draw(true));
+  };
+  view.addEventListener('click', onClick);
+  draw();
+}
+
+// fill missing set logos from the second source whenever a screen renders
+{ let t; new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => fillAltLogos(view), 120); }).observe(view, { childList: true, subtree: true }); }
+/* ---------- collect by Pokémon: every card of one Pokémon, across every set ---------- */
+// names come from the bundled Pokédex list; cards come from the card database's Pokédex index (dex-ids/<n>)
+let dexNames = null;
+async function getDex() { if (!dexNames) { try { dexNames = await cached('dexnames:v1', 'pokedex.json', 30 * DAY); } catch { dexNames = []; } } return dexNames; }
+const dexName = n => dexNames?.[n - 1] || `Pokémon #${n}`;
+const dexNo = n => '#' + String(n).padStart(4, '0');
+const getMon = (n, force) => cached('mon:' + n, `${API}/dex-ids/${n}`, TTL.set, { force });
+const POPULAR = [25, 6, 133, 197, 94, 151, 384, 249, 448, 150, 143, 700];
+const MONSUM = 'mb-monsum';
+const monSums = () => { try { return JSON.parse(localStorage.getItem(MONSUM)) || {}; } catch { return {}; } };
+function saveMonSum(n, s) { const all = monSums(); all[n] = s; try { localStorage.setItem(MONSUM, JSON.stringify(all)); } catch {} }
+// every set in release order (oldest first), so a Pokémon's cards read like its history
+async function setIndex() {
+  const series = await getSeriesFull(); const idx = {}; let o = 0;
+  [...series].reverse().forEach(s => (s.sets || []).forEach(x => { idx[x.id] = { o: o++, name: x.name, serie: s.name, official: x.cardCount?.official }; }));
+  return idx;
+}
+const cardSetId = c => c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -(c.localId.length + 1)) : setOf(c.id);
+const isFollowed = n => !!S.mons?.[n];
+const monTabs = on => `<div class="segtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a></div>`;
+function monRow(n, sum) {
+  const p = sum?.cards?.[1] ? pct(sum.cards[0], sum.cards[1]) : 0;
+  return `<a class="setrow monrow" href="#/mon/${n}">
+    ${sum?.cards ? ring(p) : `<span class="dexno num">${dexNo(n)}</span>`}
+    <div class="tx"><h3>${esc(dexName(n))}</h3><p class="num">${sum?.cards ? `${sum.cards[0]} of ${sum.cards[1]} cards` : sum?.total ? `${sum.total} cards` : dexNo(n)}</p></div>
+    ${sum?.img ? `<span class="mthumb">${artImg(sum.img, 'low')}</span>` : ''}${sum?.value ? `<span class="val num">${aud(sum.value)}</span>` : ''}</a>`;
+}
+async function viewMons(tok) {
+  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('mons')}
+    <input class="field" id="q" type="search" placeholder="Find a Pokémon, e.g. Gengar or 94" autocomplete="off" aria-label="Find a Pokémon by name or Pokédex number">
+    <div id="monlist"><p class="loading">Loading Pokédex…</p></div>`;
+  const dex = await getDex();
+  if (tok !== routeToken) return;
+  const sums = monSums(), box = $('#monlist');
+  const followed = Object.keys(S.mons || {}).map(Number).sort((a, b) => (S.mons[b].t || 0) - (S.mons[a].t || 0));
+  const render = raw => {
+    const q = normName(raw), qn = /^#?\d+$/.test(raw.trim()) ? parseInt(raw.replace('#', ''), 10) : null;
+    if (!q) {
+      box.innerHTML = `${followed.length ? `<div class="sec"><h2>Collecting</h2><span class="small">${followed.length}</span></div>${followed.map(n => monRow(n, sums[n])).join('')}` : `<div class="hint"><div><b>Collect one Pokémon</b><br>Pick a Pokémon to see every card it has ever had, across every set and promo, oldest first. Tick what you own just like in a set.</div></div>`}
+        <div class="sec" style="margin-top:22px"><h2>Popular picks</h2></div>
+        <div class="chips">${POPULAR.filter(n => !isFollowed(n)).map(n => `<a class="chip" href="#/mon/${n}">${esc(dexName(n))}</a>`).join('')}</div>`;
+      return;
+    }
+    const hits = [];
+    dex.forEach((name, i) => { const n = i + 1, nn = normName(name); if (qn === n || nn.includes(q)) hits.push([qn === n ? -1 : nn.startsWith(q) ? 0 : 1, n]); });
+    hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    box.innerHTML = hits.length ? hits.slice(0, 40).map(([, n]) => monRow(n, sums[n])).join('') : '<div class="empty" style="margin-top:20px">No Pokémon match that.</div>';
+  };
+  render('');
+  $('#q').addEventListener('input', e => render(e.target.value));
+}
+const monUI = { filter: 'all', sort: 'old', q: '' };
+async function viewMon(n, tok) {
+  n = parseInt(n, 10);
+  if (!(n > 0)) { location.hash = '#/mons'; return; }
+  view.innerHTML = '<p class="loading">Finding every card…</p>';
+  const [mon, idx, fx] = await Promise.all([getMon(n), setIndex(), getFx(), getDex()]);
+  if (tok !== routeToken) return;
+  const name = dexName(n);
+  // the card database also lists TCG Pocket (digital) cards here: keep only sets we show
+  const cards = (mon.cards || []).map(c => { const sid = cardSetId(c), si = idx[sid]; return si ? { ...c, setId: sid, setName: si.name, o: si.o } : null; }).filter(Boolean);
+  const nsets = new Set(cards.map(c => c.setId)).size;
+  const pseudo = { id: 'mon-' + n, name, cards, cardCount: { official: 0, total: cards.length } };
+  const details = {};
+  await Promise.all(cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
+  if (tok !== routeToken) return;
+  const stale = cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
+  const hero = monSums()[n]?.img || [...cards].reverse().find(c => c.image)?.image;
+  monUI.q = '';
+  const followBtn = () => `<button class="binderbtn followbtn" id="follow" aria-pressed="${isFollowed(n)}">${isFollowed(n) ? '✓ Collecting' : '+ Collect'}</button>`;
+  view.innerHTML = `
+    <header class="shero">
+      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
+      <a class="back" href="#/mons" aria-label="Back to Pokémon">‹</a>
+      ${followBtn()}
+      <p class="sub num">${dexNo(n)} · ${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p>
+      <h1 class="title">${esc(name)}</h1>
+    </header>
+    <div class="meters" id="meters"></div>
+    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
+    <div class="tools" id="tools">
+      <div class="toolrow">
+        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card or set" autocomplete="off" aria-label="Find a card by name, number or set"></div>
+        <button class="iconbtn" id="layout"></button>
+        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards"><option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Card name, A to Z</option></select></label>
+      </div>
+      <div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
+    </div>
+    <div class="grid v${setUI.view}" id="grid"></div>`;
+  if (!cards.length) { $('#tools').hidden = true; $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1">No cards for ${esc(name)} in the card database yet.</div>`; }
+  let model;
+  const order = (a, b) => a.c.o - b.c.o || (parseInt(a.c.localId, 10) || 0) - (parseInt(b.c.localId, 10) || 0) || String(a.c.localId).localeCompare(String(b.c.localId));
+  const draw = () => {
+    model = computeSet(pseudo, details, fx);
+    const cp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
+    $('#meters').innerHTML = `
+      <div class="m"><span class="lbl">Cards</span><b>${cp >= 100 ? '100%' : Math.floor(cp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${cp}%"></i></div></div>
+      <div class="m"><span class="lbl">Every version</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
+      <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    $('#grid').className = 'grid v' + setUI.view;
+    { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
+      lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
+      lb.dataset.view = next; lb.setAttribute('aria-label', `Layout: ${VIEW_NAMES[setUI.view]}. Tap for ${VIEW_NAMES[next]}`); lb.title = lb.getAttribute('aria-label'); }
+    for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === monUI.filter); b.querySelector('.cnt').textContent = model.rows.filter(fn).length; }
+    const q = normName(monUI.q), qn = normNum(monUI.q);
+    let rows = q ? model.rows : model.rows.filter(FILTERS.find(f => f[0] === monUI.filter)[2]);
+    if (q) rows = rows.filter(r => normName(r.c.name).includes(q) || normName(r.c.setName).includes(q) || (qn && normNum(r.c.localId) === qn));
+    rows = [...rows].sort(order);
+    if (monUI.sort === 'new') rows.reverse();
+    if (monUI.sort === 'price') rows.sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
+    if (monUI.sort === 'name') rows.sort((a, b) => a.c.name.localeCompare(b.c.name));
+    if (cards.length) $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(monUI.q)}”.` : EMPTY[monUI.filter]}</div>`;
+    const top = model.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b.ownedBest ?? -1) - (a.ownedBest ?? -1))[0];
+    if (isFollowed(n) || model.mOwned) saveMonSum(n, { cards: [model.baseOwned, model.baseTotal], vers: [model.mOwned, model.mTotal], value: model.value, total: cards.length, img: top?.c.image || hero || '', t: Date.now() });
+  };
+  draw();
+  $('#sort').value = monUI.sort;
+  view.addEventListener('click', e => {
+    if (tok !== routeToken) return;
+    const f = e.target.closest('[data-f]'); if (f) { monUI.filter = f.dataset.f; draw(); }
+    if (e.target.closest('#follow')) {
+      S.mons ||= {};
+      if (S.mons[n]) { delete S.mons[n]; toast(`Stopped collecting ${name}`); } else { S.mons[n] = { t: Date.now() }; toast(`Collecting ${name}. Find it under Sets, Pokémon.`); }
+      save(); $('#follow').outerHTML = followBtn(); draw();
+    }
+    const vb = e.target.closest('[data-view]');
+    if (vb && vb.dataset.view !== setUI.view) { setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {} draw(); toast(VIEW_NAMES[setUI.view]); }
+  });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { monUI.q = e.target.value.trim(); draw(); }, 150); });
+  $('#sort').addEventListener('change', e => { monUI.sort = e.target.value; draw(); });
+  $('#grid').addEventListener('click', e => {
+    const pip = e.target.closest('.pip');
+    if (pip) {
+      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, nm = pip.dataset.n;
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw();
+      toast(`${before ? 'Removed' : 'Added'} ${nm} · ${label}`, () => { setQty(cid, v, before); draw(); });
+      return;
+    }
+    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, null, details, fx, draw);
+  });
+  if (stale.length) {
+    let last = 0;
+    await pool(stale, 6, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
+      if (tok !== routeToken) return;
+      $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
+      $('#progbar').style.width = pct(done, total) + '%';
+      if (Date.now() - last > 800 || done === total) { last = Date.now(); draw(); }
+    });
+    if (tok === routeToken) { $('#prog').hidden = true; draw(); }
+  }
+}
+
+// tabs: one highlight sits under the active option and slides when it changes. Each tab group remembers where its
+// highlight was, so it still slides when the screen redraws (Sets to Pokémon, chart ranges, binder sizes, bottom menu)
+const thumbAt = new Map();
+const TRACKS = [['.fseg,.segtabs,.pc-ranges,.pc-vtabs', ':scope>[aria-pressed=true],:scope>[aria-selected=true]', 'seg-thumb'], ['.tabbar', ':scope>a.on', 'nav-glow']];
+function placeThumbs() {
+  for (const [sel, activeSel, cls] of TRACKS) document.querySelectorAll(sel).forEach(track => {
+    const on = track.querySelector(activeSel);
+    let th = track.querySelector(':scope>.' + cls);
+    if (!on || !on.offsetWidth) { if (!on) { th?.remove(); track.classList.remove('has-thumb'); } return; }
+    const key = track.className.replace(/\bhas-thumb\b/, '').trim() + ':' + [...track.children].filter(c => c !== th).map(c => c.textContent.trim()).join('|');
+    const to = { x: on.offsetLeft, w: on.offsetWidth }, from = thumbAt.get(key);
+    thumbAt.set(key, to);
+    const set = (el, r) => { el.style.width = r.w + 'px'; el.style.transform = `translateX(${r.x}px)`; };
+    if (!th) {
+      th = document.createElement('i'); th.className = cls + ' instant'; th.setAttribute('aria-hidden', 'true'); track.prepend(th);
+      set(th, from && (from.x !== to.x || from.w !== to.w) ? from : to);
+      track.classList.add('has-thumb');
+      th.getBoundingClientRect(); // commit the starting point, then slide
+      requestAnimationFrame(() => { th.classList.remove('instant'); set(th, to); });
+      return;
+    }
+    set(th, to); track.classList.add('has-thumb');
+  });
+}
+{ let q = 0; const kick = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; placeThumbs(); }); };
+  new MutationObserver(kick).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'hidden', 'class'] });
+  addEventListener('resize', kick); document.fonts?.ready.then(kick); }
+/* ---------- routing ---------- */
+let routeToken = 0;
+function route() {
+  // returning from an email sign-in link (fresh load or same tab)
+  if (cloud.enabled && /access_token=|error_description=/.test(location.hash)) {
+    const res = cloud.takeRedirect();
+    if (res?.error) toast('Sign-in failed: ' + res.error);
+    if (res?.ok) cloud.pull().then(() => toast('Signed in. Your collection is backed up.'));
+  }
+  const h = location.hash.replace(/^#\/?/, '');
+  const [p, a] = h.split('/');
+  const tab = ['set', 'binder', 'mons', 'mon'].includes(p) ? 'sets' : (p || 'home');
+  document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
+  closeSheet();
+  const tok = ++routeToken;
+  window.scrollTo(0, 0);
+  const r = p === 'mon' && a ? viewMon(decodeURIComponent(a), tok) : p === 'mons' ? viewMons(tok) : p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
+  Promise.resolve(r).catch(e => { if (tok === routeToken) view.innerHTML = `<div class="empty">Couldn't load that. ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; });
+}
+addEventListener('hashchange', route);
+
+/* ---------- binder (home) ---------- */
+const startedSets = () => Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-')));
+const artImg = (image, q = 'low', alt = '') => image ? `<img src="${esc(imgUrl(image, q))}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+async function viewBinder(tok) {
+  const sums = startedSets();
+  const totalValue = sums.reduce((a, [, s]) => a + (s.value || 0), 0);
+  const cardsOwned = Object.values(S.cards).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
+  const done = sums.filter(([, s]) => s.master?.[1] && s.master[0] >= s.master[1]).length;
+  if (sums.length) { S.history = pushPoint(S.history || [], totalValue, 400); save(); }
+  const wk = deltaSince(S.history, 7);
+  const monIds = Object.keys(S.mons || {}).map(Number).sort((a, b) => (S.mons[b].t || 0) - (S.mons[a].t || 0));
+  const fx = await getFx();
+  if (monIds.length) await getDex();
+  if (tok !== routeToken) return;
+  const top = sums.flatMap(([, s]) => s.top || []).sort((a, b) => (b.aud ?? -1) - (a.aud ?? -1)).slice(0, 5);
+  const order = [3, 1, 0, 2, 4]; // best card in the middle
+  const fanPos = [[-0.5, 0, 0], [-0.86, -8, 1], [-0.14, 8, 1], [-1.18, -15, 2], [0.18, 15, 2]];
+  const fan = top.length ? `<div class="fan">${order.map(i => top[i] && (() => { const [x, rot, depth] = fanPos[i]; return `<a href="#/set/${encodeURIComponent(top[i].id.replace(/-[^-]+$/, ''))}" data-card="${esc(top[i].id)}" aria-label="${esc(top[i].name)}, open details" class="${i === 0 ? 'mid' : ''}" style="transform:translateX(${x * 100}%) rotate(${rot}deg) translateY(${depth * 14}px);z-index:${5 - depth}"><span class="art foil ${i === 0 ? 'live' : ''}">${artImg(top[i].image, 'high', top[i].name)}</span><span class="cap"><b>${esc(top[i].name)}</b>${top[i].aud != null ? aud(top[i].aud) : ''}</span></a>`; })()).filter(Boolean).join('')}</div>`
+    : `<div class="fan"><div class="fanempty"><div><b>Your best cards land here.</b><br><span class="small">Tick cards in a set or import from Collectr.</span><br><br><a class="btn pri" href="#/sets">Browse sets</a> <a class="btn" href="#/settings">Import</a></div></div></div>`;
+  view.innerHTML = `
+    <div class="hdr"><h1 class="title">Binder</h1></div>
+    <section class="value">
+      <small>Collection value</small>
+      <span class="big num">${aud(totalValue)}</span>
+      ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Daily change shows from tomorrow' : 'Mark cards in a set to see your value'}</span>`}
+      ${sparkSVG((S.history || []).slice(-60))}
+      ${(() => { const ps = paidSummary(); if (!ps) return ''; const c = Math.abs(ps.pl) < 0.005 ? 'flat' : ps.pl > 0 ? 'up' : 'down'; return `<div class="plrow"><span>Paid ${aud(ps.paid)} for ${ps.n} ${ps.n === 1 ? 'card' : 'cards'}</span><span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(ps.pl))} (${Math.abs(ps.pct).toFixed(1)}%)</span></div>`; })()}
+      ${dueSets().some(id => !valTried.has(id)) ? `<p class="small" id="valnote" style="margin:6px 0 0">Working out values for ${dueSets().length} ${dueSets().length === 1 ? 'set' : 'sets'}…</p>` : ''}
+      <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
+    </section>
+    ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
+    ${fan}
+    <div id="extras" style="margin-top:${top.length ? 40 : 0}px"></div>
+    ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
+    ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
+      ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
+    ${monIds.length ? `<div class="sec" style="margin-top:28px"><h2>Your Pokémon</h2><a href="#/mons">All Pokémon</a></div>${monIds.map(n => monRow(n, monSums()[n])).join('')}` : ''}
+    <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
+  fillHomeExtras(fx, tok);
+  if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
+  view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
+  // work out the value of every set you own cards in, even ones you haven't opened yet (and refresh prices once a day)
+  if (dueSets().some(id => !valTried.has(id)) && !viewBinder.filling) {
+    viewBinder.filling = true;
+    const changed = await refreshSetValues(fx, (done, total) => { if (tok === routeToken && $('#valnote')) $('#valnote').textContent = `Working out values: ${done} of ${total} sets`; }).catch(() => false);
+    viewBinder.filling = false;
+    if (changed && tok === routeToken) viewBinder(tok);
+  }
+}
+const ownedIds = () => Object.keys(S.cards).filter(id => Object.values(S.cards[id] || {}).some(q => q > 0));
+// sets with owned cards that have no saved value yet, or a value older than a day
+const dueSets = () => [...new Set(ownedIds().map(setOf))].filter(id => { const s = S.summaries[id]; return !s || !s.top || Date.now() - (s.vt || s.t || 0) > DAY; });
+const valTried = new Set(); // a set that fails (offline, missing from the database) is retried next app open, not in a loop
+async function refreshSetValues(fx, onProg) {
+  const due = dueSets().filter(id => !valTried.has(id)); if (!due.length) return false;
+  due.forEach(id => valTried.add(id));
+  const owned = ownedIds();
+  let n = 0, ok = 0;
+  await pool(due, 3, async id => {
+    const set = await getSet(id);
+    const mine = set.cards.filter(c => owned.includes(c.id)), det = {};
+    // only the cards you own need fetching to price them; other cards come from cache if the set was opened before
+    await Promise.all(set.cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) det[c.id] = hit.v; }));
+    await pool(mine, 6, async c => { const d = await getCard(c.id); if (d) det[c.id] = d; });
+    const m = computeSet(set, det, fx), old = S.summaries[id];
+    const full = set.cards.every(c => det[c.id]);
+    S.summaries[id] = { ...(old || {}), name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: full ? [m.mOwned, m.mTotal] : old?.master || null, value: m.value, top: topOf(m), t: old?.t || Date.now(), vt: Date.now() };
+    for (const r of m.rows) for (const v of r.vrows) if (v.q && v.pr && v.pr.src !== 'manual') recordPrice(r.c.id + '|' + v.key, v.pr.aud);
+    ok++;
+  }, () => onProg && onProg(++n, due.length));
+  if (ok) save();
+  return ok > 0;
+}
+function ring(p) {
+  const deg = Math.min(100, p) * 3.6;
+  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(from 0deg,#ff6ec7,#7afcff ${deg * .6}deg,#ffe66e ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
+}
+function setRow(id, name, logo, sum, count) {
+  // a set priced in the background knows its base progress; master progress fills in once the set is opened
+  const b = sum?.base, m = sum?.master || (b ? null : undefined), has = !!(sum?.master || b);
+  const r = m || b, p = r && r[1] ? pct(r[0], r[1]) : 0;
+  const src = setLogoSrc(id, logo);
+  const logoEl = `<div class="logo">${src ? `<img src="${esc(src)}" alt="" loading="lazy" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}${setBadge(name, src)}</div>`;
+  return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
+    ${has ? ring(p) : logoEl}
+    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : has ? `Base ${b[0]}/${b[1]} · open for master` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
+    ${has && sum.value ? `<span class="val num">${aud(sum.value)}</span>` : has ? logoEl : ''}</a>`;
+}
+
+/* ---------- all sets ---------- */
+async function viewSets(tok) {
+  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('sets')}
+    <input class="field" id="q" type="search" placeholder="Find a set, e.g. Surging Sparks" autocomplete="off" aria-label="Find a set">
+    <div id="serieslist"><p class="loading">Loading sets…</p></div>`;
+  const series = await getSeriesFull();
+  if (tok !== routeToken) return;
+  const box = $('#serieslist');
+  const render = q => {
+    q = normName(q);
+    box.innerHTML = series.map((s, i) => {
+      const sets = [...(s.sets || [])].reverse().filter(x => !q || normName(x.name).includes(q) || x.id.toLowerCase().includes(q));
+      if (!sets.length) return '';
+      return `<details class="serie" ${i < 2 || q ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span>${sets.length} ${sets.length === 1 ? 'set' : 'sets'}</span></summary>
+        <div class="setgrid">${sets.map(x => setRow(x.id, x.name, x.logo, S.summaries[x.id], x.cardCount)).join('')}</div></details>`;
+    }).join('') || '<div class="empty" style="margin-top:20px">No sets match that.</div>';
+  };
+  render('');
+  $('#q').addEventListener('input', e => render(e.target.value));
+}
+
+/* ---------- set view ---------- */
+const VIEWS = ['2', '3', 'list'];
+const setUI = { filter: 'all', sort: 'num', q: '', view: (() => { try { const v = localStorage.getItem('mb-view'); return VIEWS.includes(v) ? v : '2'; } catch { return '2'; } })() };
+const VIEW_ICONS = {
+  '2': '<rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/>',
+  '3': '<rect x="2" y="5" width="5" height="14" rx="1.2"/><rect x="9.5" y="5" width="5" height="14" rx="1.2"/><rect x="17" y="5" width="5" height="14" rx="1.2"/>',
+  list: '<rect x="2" y="4" width="5" height="7" rx="1"/><rect x="2" y="13" width="5" height="7" rx="1"/><path d="M10 6.5h12M10 9h8M10 15.5h12M10 18h8" stroke="currentColor" stroke-width="1.6" fill="none"/>',
+};
+const VIEW_NAMES = { '2': '2 per row', '3': '3 per row', list: 'List' };
+const FILTERS = [
+  ['all', 'All', () => true],
+  ['none', 'Need', r => !r.ownedAny],
+  ['partial', 'Partial', r => r.ownedAny && !r.ownedAll],
+  ['done', 'Done', r => r.ownedAll],
+];
+const EMPTY = { all: 'No cards in this set yet.', none: "You've got at least one version of every card. Nice.", partial: 'No half-finished cards.', done: 'No cards complete yet. Tap a version under a card to mark it owned.' };
+// short, readable names for the version buttons under each card
+// collector shorthand for versions: N normal, H holo, RH reverse holo, custom ones by initials (Master Ball reverse = MBR)
+function vShort(v) {
+  if (VSHORT[v.key]) return VSHORT[v.key];
+  const words = String(v.label || '').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => w && !/^holo(foil)?$/i.test(w));
+  const ini = words.map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('');
+  return ini.length > 3 ? ini.slice(0, 3) : ini || '?';
+}
+function vName(v) {
+  const base = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse', firstEdition: '1st Ed', wPromo: 'W Promo' }[v.key];
+  if (base) return base;
+  const s = v.label.replace(/\b(reverse holo|reverse|holo|holofoil)\b/gi, '').replace(/\s+/g, ' ').trim();
+  return s.length > 10 ? s.slice(0, 9) + '…' : s || v.label;
+}
+async function viewSet(id, tok) {
+  view.innerHTML = '<p class="loading">Loading set…</p>';
+  const [set, fx] = await Promise.all([getSet(id), getFx()]);
+  if (tok !== routeToken) return;
+  const details = {};
+  await Promise.all(set.cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
+  if (tok !== routeToken) return;
+  const stale = set.cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
+  const heroCard = S.summaries[set.id]?.top?.[0]?.image || set.cards.find(c => c.image && !isBase(c, set))?.image || set.cards.find(c => c.image)?.image;
+  const rel = set.releaseDate ? new Date(set.releaseDate + 'T00:00').toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }) : '';
+  const secret = (set.cardCount?.total ?? 0) - (set.cardCount?.official ?? 0);
+  setUI.q = '';
+
+  view.innerHTML = `
+    <header class="shero">
+      <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
+      <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
+      <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
+      ${setLogoSrc(set.id, set.logo) ? `<img class="slogo" src="${esc(setLogoSrc(set.id, set.logo))}" alt="" ${LOCAL_LOGOS.has(set.id) ? '' : `data-png="${esc(set.logo)}.png"`} data-name="${esc(set.name)}" onerror="logoFail(this)">` : `<span class="slogo-alt" data-name="${esc(set.name)}" hidden></span>`}
+      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
+      <h1 class="title">${esc(set.name)}</h1>
+    </header>
+    <div class="meters" id="meters"></div>
+    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>How it works</b><br>Each card shows its versions underneath: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap one to mark it owned, tap again to unmark. Tap the card itself for prices and more.<br><span class="small"><b>Base set</b> means one of every numbered card. <b>Master set</b> means every version, including reverse holos and secret rares.</span></div><button class="btn" id="hintok">Got it</button></div>`}
+    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
+    <div class="tools" id="tools">
+      <div class="toolrow">
+        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card" autocomplete="off" aria-label="Find a card in this set by name or number"></div>
+        <button class="iconbtn" id="layout"></button>
+        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards"><option value="num">Sort by card number</option><option value="price">Sort by price, high to low</option><option value="name">Sort by name, A to Z</option></select></label>
+        <button class="iconbtn" id="more" aria-label="Set options" title="Set options"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+      </div>
+      <div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
+    </div>
+    <div class="grid v${setUI.view}" id="grid"></div>`;
+
+  let model;
+  const draw = () => {
+    model = computeSet(set, details, fx);
+    const bp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
+    $('#meters').innerHTML = `
+      <div class="m"><span class="lbl">Base set</span><b>${bp >= 100 ? '100%' : Math.floor(bp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
+      <div class="m"><span class="lbl">Master set</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
+      <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    $('#grid').className = 'grid v' + setUI.view;
+    { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
+      lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
+      lb.dataset.view = next; lb.setAttribute('aria-label', `Layout: ${VIEW_NAMES[setUI.view]}. Tap for ${VIEW_NAMES[next]}`); lb.title = lb.getAttribute('aria-label'); }
+    for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === setUI.filter); b.querySelector('.cnt').textContent = model.rows.filter(fn).length; }
+    const q = normName(setUI.q), qn = normNum(setUI.q);
+    // a search looks through the whole set, whatever filter is on
+    let rows = q ? model.rows : model.rows.filter(FILTERS.find(f => f[0] === setUI.filter)[2]);
+    if (q) rows = rows.filter(r => normName(r.c.name).includes(q) || (qn && normNum(r.c.localId) === qn));
+    if (setUI.sort === 'price') rows = [...rows].sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
+    if (setUI.sort === 'name') rows = [...rows].sort((a, b) => a.c.name.localeCompare(b.c.name));
+    $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(setUI.q)}”.` : EMPTY[setUI.filter]}</div>`;
+    if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
+  };
+  draw();
+  $('#sort').value = setUI.sort;
+  $('#hintok') && ($('#hintok').onclick = () => { (S.seen ||= {}).setHint = 1; save(); $('#hint').remove(); });
+  view.addEventListener('click', e => {
+    const f = e.target.closest('[data-f]'); if (f) { setUI.filter = f.dataset.f; draw(); }
+    if (e.target.closest('#more')) setMenu(set, () => model, draw);
+    const vb = e.target.closest('[data-view]');
+    if (vb && vb.dataset.view !== setUI.view) {
+      setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {}
+      draw(); toast(VIEW_NAMES[setUI.view]);
+    }
+  });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); }, 150); });
+  $('#sort').addEventListener('change', e => { setUI.sort = e.target.value; draw(); });
+  $('#grid').addEventListener('click', e => {
+    const pip = e.target.closest('.pip');
+    if (pip) {
+      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, name = pip.dataset.n;
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw();
+      toast(`${before ? 'Removed' : 'Added'} ${name} · ${label}`, () => { setQty(cid, v, before); draw(); });
+      return;
+    }
+    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, set, details, fx, draw);
+  });
+
+  if (stale.length) {
+    let last = 0;
+    await pool(stale, 6, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
+      if (tok !== routeToken) return;
+      $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
+      $('#progbar').style.width = pct(done, total) + '%';
+      if (Date.now() - last > 800 || done === total) { last = Date.now(); if (done === total) stale.length = 0; draw(); }
+    });
+    if (tok === routeToken) { $('#prog').hidden = true; stale.length = 0; draw(); }
+  }
+}
+function cardTile(r) {
+  const { c, vrows } = r;
+  const cls = r.ownedAll ? 'full' : r.ownedAny ? 'some' : 'none';
+  const have = vrows.filter(v => v.q).length;
+  const badge = r.ownedAll ? '<span class="st done" title="Every version owned">✓ All</span>' : r.ownedAny ? `<span class="st" title="${have} of ${vrows.length} versions owned">${have}/${vrows.length}</span>` : '';
+  return `<div class="tile ${cls}">
+    <button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
+    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
+    ${c.setName ? `<div class="sn" title="${esc(c.setName)} #${esc(c.localId)}">${esc(c.setName)} · #${esc(c.localId)}</div>` : ''}
+    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
+  </div>`;
+}
+
+/* ---------- sheets ---------- */
+const sheet = $('#sheet'), sheetBody = $('#sheet-body');
+let onSheetClose = null;
+function openSheet(html, onClose) { sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30); }
+function closeSheet() { if (sheet.hidden) return; sheet.hidden = true; document.body.style.overflow = ''; const f = onSheetClose; onSheetClose = null; f && f(); }
+sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+async function openCard(cardId, set, details, fx, redraw) {
+  let d = details?.[cardId];
+  if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
+  fx = fx || await getFx();
+  if (d?.dexId?.length) await getDex();
+  const setId = set?.id || d?.set?.id || cardId.replace(/-[^-]+$/, '');
+  const brief = set?.cards.find(c => c.id === cardId) || d || { id: cardId, name: cardId };
+  const pc = { v: null, range: '3M' };
+  const render = () => {
+    const vs = variantsFor(cardId, d, setId);
+    const priced = vs.map(v => ({ v, pr: priceFor(cardId, v.key, d, fx) }));
+    priced.forEach(({ v, pr }) => pr && pr.src !== 'manual' && recordPrice(cardId + '|' + v.key, pr.aud));
+    const main = priced.find(x => qty(cardId, x.v.key) && x.pr) || priced.find(x => x.pr);
+    const hist = main ? S.ph[cardId + '|' + main.v.key] : null;
+    const cm = d?.pricing?.cardmarket;
+    sheetBody.innerHTML = `<div class="cs">
+      <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
+      <div class="cs-title"><h2 id="sheet-title">${esc(brief.name)}</h2><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ Wanted' : '♡ Want'}</button></div>
+      <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
+      ${d?.dexId?.length ? `<div class="monlinks">${d.dexId.filter(n => location.hash !== '#/mon/' + n).map(n => `<a href="#/mon/${n}">Every ${esc(dexName(n))} card<span aria-hidden="true">›</span></a>`).join('')}</div>` : ''}
+      ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
+        <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
+        <div class="wr"><label>Alert under<span class="pfx"><input type="number" inputmode="decimal" step="0.01" min="0" data-wt value="${esc(w.target ?? '')}" placeholder="AUD"></span></label>
+        ${priced.length > 1 ? `<label>Version<select data-wv>${priced.map(x => `<option value="${esc(x.v.key)}" ${x.v.key === w.v ? 'selected' : ''}>${esc(vShort(x.v))}</option>`).join('')}</select></label>` : ''}</div></div>`; })() : ''}
+      ${main ? `<div class="pchart" id="pchart"></div>` : ''}
+      ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
+        <div class="vr ${q ? 'on' : ''}">
+          <div><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
+          <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
+          ${(() => { const pd = S.paid[ok]; if (!pd || (pd.paid == null && (!pd.grade || pd.grade === 'Raw'))) return ''; const pl = pd.paid != null && pr ? pr.aud - pd.paid : null; const c = pl == null || Math.abs(pl) < 0.005 ? 'flat' : pl > 0 ? 'up' : 'down';
+            return `<div class="vpl">${pd.grade && pd.grade !== 'Raw' ? `<span class="grade">${esc(pd.grade)}</span>` : ''}${pd.paid != null ? `<span>Paid ${aud(pd.paid)}</span>` : ''}${pl != null ? `<span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(pl))}${pd.paid ? ` (${Math.abs(pl / pd.paid * 100).toFixed(0)}%)` : ''}${q > 1 ? ' each' : ''}</span>` : ''}${pd.grade && pd.grade !== 'Raw' && S.priceOverride[ok] == null ? '<span class="small">Graded: set your own price for a true value</span>' : ''}</div>`; })()}
+          <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">−</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">+</button></div>
+          <details><summary>Paid, grade and own price</summary><div class="ovgrid">
+            <label>I paid (each)<input type="number" inputmode="decimal" step="0.01" min="0" data-paid="${esc(ok)}" value="${esc(S.paid[ok]?.paid ?? '')}" placeholder="AUD"></label>
+            <label>Grade<select data-grade="${esc(ok)}">${GRADES.map(g => `<option ${(S.paid[ok]?.grade || 'Raw') === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
+            <label>My own price<input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD"></label></div><div class="ovrow">
+            ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this version</button>` : ''}</div></details>
+        </div>`; }).join('')}
+      <form class="form" id="addv" style="margin-top:18px"><label>Add another version of this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form>
+      <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(String(d.pricing.tcgplayer.updated).slice(0, 10)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
+    </div>`;
+    save();
+    if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
+    const big = $('#bigcard'), stage = big.parentElement;
+    const tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
+    stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
+    stage.onpointerleave = () => { big.style.removeProperty('--ry'); big.style.removeProperty('--rx'); big.classList.add('live'); };
+  };
+  if (sheet.hidden) openSheet('', redraw); else onSheetClose = redraw || null;
+  render();
+  const openedFor = cardId; openCard.current = cardId;
+  cloud.priceHistory(cardId).then(rows => {
+    if (!rows?.length) return;
+    const byV = {}; for (const r of rows) (byV[r.variant] ||= []).push(r);
+    for (const [v, list] of Object.entries(byV)) S.ph[cardId + '|' + v] = mergeSeries(S.ph[cardId + '|' + v], list, 365);
+    if (!sheet.hidden && openCard.current === openedFor) render();
+  });
+  sheetBody.onclick = e => {
+    const b = e.target.closest('[data-step]');
+    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop; render(); sheet.querySelector('.sheet-panel').scrollTop = st; }
+    if (e.target.closest('#wantbtn')) {
+      if (S.want[cardId]) { delete S.want[cardId]; toast('Removed from your want list'); }
+      else { const vs = variantsFor(cardId, d, setId), miss = vs.find(v => !qty(cardId, v.key)) || vs[0]; S.want[cardId] = { v: (pc.v && vs.some(v => v.key === pc.v)) ? pc.v : miss?.key || 'normal', target: null, at: today(), name: brief.name, image: brief.image || d?.image || '' }; toast('Added to your want list'); }
+      save(); keepScroll(); return;
+    }
+    const del = e.target.closest('[data-delv]');
+    if (del) { S.cardCustom[cardId] = (S.cardCustom[cardId] || []).filter(c => c.key !== del.dataset.delv); setQty(cardId, del.dataset.delv, 0); save(); render(); }
+  };
+  const keepScroll = () => { const pnl = sheet.querySelector('.sheet-panel'), st = pnl.scrollTop, open = [...sheetBody.querySelectorAll('details')].map(x => x.open); render(); [...sheetBody.querySelectorAll('details')].forEach((x, i) => x.open = !!open[i]); pnl.scrollTop = st; };
+  const num = v => { v = String(v).trim(); return v === '' || isNaN(+v) ? null : +(+v).toFixed(2); };
+  sheetBody.onchange = e => {
+    const t = e.target, k = t.dataset.ov;
+    if (k) { const val = num(t.value); if (val == null) delete S.priceOverride[k]; else S.priceOverride[k] = val; save(); keepScroll(); }
+    if (t.dataset.paid) { const pd = S.paid[t.dataset.paid] ||= {}; pd.paid = num(t.value); if (pd.paid == null && (!pd.grade || pd.grade === 'Raw')) delete S.paid[t.dataset.paid]; save(); keepScroll(); }
+    if (t.dataset.grade) { const pd = S.paid[t.dataset.grade] ||= {}; pd.grade = t.value; if (pd.paid == null && pd.grade === 'Raw') delete S.paid[t.dataset.grade]; save(); keepScroll(); }
+    if (t.hasAttribute('data-wt') && S.want[cardId]) { S.want[cardId].target = num(t.value); save(); keepScroll(); }
+    if (t.hasAttribute('data-wv') && S.want[cardId]) { S.want[cardId].v = t.value; save(); keepScroll(); }
+  };
+  sheetBody.onsubmit = e => {
+    e.preventDefault(); const label = new FormData(e.target).get('label').trim(); if (!label) return;
+    const key = 'c:' + slug(label); S.names[key] = label;
+    (S.cardCustom[cardId] ||= []).some(c => c.key === key) || S.cardCustom[cardId].push({ key, label });
+    save(); render();
+  };
+}
+
+function setMenu(set, getModel, redraw) {
+  const rarities = [...new Set(set.cards.map(c => getModel().rows.find(r => r.c.id === c.id)?.d?.rarity).filter(Boolean))];
+  const rules = S.setRules[set.id] || [];
+  openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 14px">Set options</h2>
+    <div class="panel"><h2>Extra versions for this set</h2>
+      <p class="small">Some sets have extra reverse holo patterns, such as Poké Ball and Master Ball. Add one here and it shows as a new button under every card of the rarities you tick.</p>
+      ${rules.length ? `<ul class="rules">${rules.map(r => `<li>${esc(r.label)} <span class="small">(${r.rarities?.length ? esc(r.rarities.join(', ')) : 'all cards'})</span> <button class="linkbtn" data-delrule="${esc(r.key)}">Remove</button></li>`).join('')}</ul>` : ''}
+      <form class="form" id="rule"><label>Name it<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
+        <div><div class="small" style="margin-bottom:6px">Add it to these rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
+        <button class="btn pri">Add to set</button></form></div>
+    <div class="panel"><h2>Share this set</h2><p class="small">Send friends a read-only page showing what you have and what you still need.</p><button class="btn pri" id="shareset">Share ${esc(set.name)}</button></div>
+    <div class="panel"><h2>Shopping list</h2><p class="small">Copy everything you're missing from this set.</p>
+      <div class="row"><button class="btn" id="copymiss">Copy missing list</button><button class="btn ghost" id="copybase">Base set only</button></div><textarea class="out" id="missout" hidden readonly></textarea></div>
+    <div class="panel"><h2>Refresh</h2><p class="small">Prices refresh daily on their own. Force a reload of this set's card data now.</p><button class="btn" id="refresh">Reload card data</button></div>`, redraw);
+  sheetBody.onclick = async e => {
+    const dr = e.target.closest('[data-delrule]');
+    if (dr) { S.setRules[set.id] = rules.filter(r => r.key !== dr.dataset.delrule); save(); closeSheet(); toast('Extra version removed'); }
+    if (e.target.id === 'copymiss' || e.target.id === 'copybase') {
+      const baseOnly = e.target.id === 'copybase';
+      const lines = getModel().rows.filter(r => !baseOnly || isBase(r.c, set)).flatMap(r => baseOnly ? (r.ownedAny ? [] : [`#${r.c.localId} ${r.c.name}`]) : r.vrows.filter(v => !v.q).map(v => `#${r.c.localId} ${r.c.name} (${v.label})${v.pr ? ' ~' + aud(v.pr.aud) : ''}`));
+      const txt = `${set.name}: missing ${lines.length}\n` + lines.join('\n');
+      const ta = $('#missout'); ta.hidden = false; ta.value = txt;
+      try { await navigator.clipboard.writeText(txt); toast(`Copied ${lines.length} cards`); } catch { ta.select(); toast('Select and copy the list below'); }
+    }
+    if (e.target.id === 'shareset') { closeSheet(); openShare('set', set.id, set.name); return; }
+    if (e.target.id === 'refresh') { e.target.disabled = true; await getSet(set.id, true).catch(() => {}); await pool(set.cards, 6, c => getCard(c.id, true)); closeSheet(); route(); }
+  };
+  sheetBody.onsubmit = e => {
+    e.preventDefault(); const fd = new FormData(e.target); const label = fd.get('label').trim(); if (!label) return;
+    const key = 'c:' + slug(label); S.names[key] = label;
+    (S.setRules[set.id] ||= []).push({ key, label, rarities: fd.getAll('r') });
+    save(); closeSheet(); toast(`Added ${label}`);
+  };
+}
+
+/* ---------- search ---------- */
+async function viewSearch(tok) {
+  view.innerHTML = `<div class="hdr"><h1 class="title">Search</h1></div>
+    <form id="sf" class="srow"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Pikachu ex" autocomplete="off" aria-label="Card name"><button type="button" class="iconbtn scanbtn" id="scan" aria-label="Scan a card with your camera" title="Scan a card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8.5" y="7" width="7" height="10" rx="1.2"/></svg></button></form>
+    ${S.seen?.scanHint ? '' : `<button class="scancta" id="scancta"><b>Price check a card with your camera</b><span>Scan it in a store, even if you don't know the set.</span></button>`}<div class="grid" id="sres"></div>`;
+  $('#scan').onclick = () => openScanner();
+  $('#scancta') && ($('#scancta').onclick = () => { (S.seen ||= {}).scanHint = 1; save(); openScanner(); });
+  const run = async q => {
+    if (q.length < 2) return;
+    $('#sres').innerHTML = '<p class="loading" style="grid-column:1/-1">Searching…</p>';
+    const res = await cached('search:' + q.toLowerCase(), `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
+    if (tok !== routeToken) return;
+    const list = (res || []).slice(-120).reverse();
+    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="small">${esc(c.id.replace(/-[^-]+$/, ''))}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
+  };
+  $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
+  let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
+  $('#sres').addEventListener('click', e => { const b = e.target.closest('.art'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
+}
+
+/* ---------- scan a card with the camera ---------- */
+// reads the card's name and collector number on the phone (Tesseract, bundled in ocr/), then matches them to the card database
+let ocrWorker = null;
+function loadScript(src) { return new Promise((ok, bad) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Could not load the text reader')); document.head.appendChild(s); }); }
+async function getOcr(onProg) {
+  if (ocrWorker) return ocrWorker;
+  await loadScript('ocr/tesseract.min.js');
+  ocrWorker = await Tesseract.createWorker('eng', 1, { workerPath: 'ocr/worker.min.js', corePath: 'ocr/', langPath: 'ocr/', workerBlobURL: false, gzip: true,
+    logger: m => onProg && m.status && onProg(m.status, m.progress) });
+  return ocrWorker;
+}
+// cut a strip out of the card, enlarge it and boost contrast so small print reads better
+function strip(src, sx, sy, sw, sh, scale = 2.2) {
+  const c = document.createElement('canvas'); c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.filter = 'grayscale(1) contrast(1.6) brightness(1.05)';
+  g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height); return c;
+}
+const levenshtein = (a, b) => { const m = a.length, n = b.length; if (!m) return n; if (!n) return m; let p = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const q = [i]; for (let j = 1; j <= n; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[n]; };
+// how well a card name matches what the camera read (0 to 1)
+function nameScore(cardName, text) {
+  const words = normName(cardName).split(' ').filter(w => w.length >= 3 && !['the', 'and'].includes(w));
+  const seen = normName(text).split(' ').filter(w => w.length >= 3);
+  if (!words.length || !seen.length) return 0;
+  let hit = 0; for (const w of words) if (seen.some(s => s === w || levenshtein(s, w) <= (w.length > 6 ? 2 : 1))) hit++;
+  return hit / words.length;
+}
+// collector numbers: 058/102, 238/191, TG12/TG30, GG35/GG70, SWSH045, SVP 101, XY192
+function parseNumber(text) {
+  const t = text.toUpperCase().replace(/[Oo](?=\d)/g, '0').replace(/(?<=\d)[Oo]/g, '0').replace(/[|\\]/g, '/');
+  const m = t.match(/\b([A-Z]{0,3}\d{1,3})\s*\/\s*([A-Z]{0,3}\d{2,3})\b/);
+  if (m) return { num: m[1], total: m[2] };
+  const p = t.match(/\b(SWSH|SVP|SV|SM|XY|BW|DP|HGSS|MEP|ME)\s?-?\s?(\d{1,3})\b/);
+  if (p) return { num: p[1] + p[2], promo: p[1] };
+  return null;
+}
+const cleanName = t => String(t || '').split('\n').map(l => l.replace(/\b(HP|BASIC|STAGE ?\d|EVOLVES FROM.*|V?MAX|TRAINER|SUPPORTER|ITEM|ENERGY)\b/gi, ' ').replace(/[^A-Za-zÀ-ÿ'’ .&-]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(w => w.length >= 2).join(' ')).filter(l => l.length >= 3).sort((a, b) => b.length - a.length)[0] || '';
+async function findScanned(nameText, numInfo, allText) {
+  const idx = await setIndex(); const out = new Map();
+  const add = (c, sid, why) => { const si = idx[sid]; if (!si || out.has(c.id)) return; out.set(c.id, { ...c, setId: sid, setName: si.name, o: si.o, why }); };
+  const want = numInfo ? normNum(numInfo.num) : null;
+  // 1. sets whose printed total matches, then the card with that number
+  if (numInfo?.total && /^\d+$/.test(numInfo.total)) {
+    const total = parseInt(numInfo.total, 10);
+    const sets = Object.entries(idx).filter(([, s]) => s.official === total).map(([id]) => id).slice(0, 30);
+    await pool(sets, 6, async sid => { const set = await getSet(sid); const c = set.cards.find(x => normNum(x.localId) === want); if (c) add(c, sid, 'number'); });
+  }
+  // 2. the name the camera read, narrowed by number when there is one
+  const name = cleanName(nameText);
+  const words = normName(name).split(' ').filter(w => w.length >= 3);
+  for (const q of [words.slice(0, 2).join(' '), words[0]].filter(Boolean)) {
+    if (out.size >= 1 && !numInfo) break;
+    const res = await cached('search:' + q, `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
+    for (const c of res || []) if (!want || normNum(c.localId) === want) add(c, cardSetId(c), 'name');
+    if (res?.length) break;
+  }
+  const text = (nameText || '') + ' ' + (allText || '');
+  return [...out.values()].map(c => ({ ...c, score: nameScore(c.name, text) + (c.why === 'number' && want ? 0.5 : 0) + (want && normNum(c.localId) === want ? 0.5 : 0) }))
+    .sort((a, b) => b.score - a.score || b.o - a.o).slice(0, 24);
+}
+async function readCard(canvas, onProg) {
+  const w = await getOcr(onProg);
+  const W = canvas.width, H = canvas.height;
+  onProg && onProg('reading the card', 1);
+  // generous strips, so a card that isn't lined up exactly with the frame still reads
+  const top = await w.recognize(strip(canvas, 0, 0, W * 0.82, H * 0.16));
+  const bot = await w.recognize(strip(canvas, 0, H * 0.82, W, H * 0.18, 2.4));
+  return { name: top.data.text, bottom: bot.data.text };
+}
+function openScanner() {
+  openSheet(`<div class="scan">
+    <h2 id="sheet-title">Scan a card</h2>
+    <p class="small">Fill the frame with the card, flat and out of its sleeve if you can. Good light helps, so step away from glare.</p>
+    <div class="scanview" id="scanview"><video id="scanvid" playsinline muted autoplay></video><div class="scanframe" aria-hidden="true"><i></i></div><p class="scanmsg" id="scanmsg">Starting camera…</p></div>
+    <div class="scanbtns"><button class="shutter" id="shutter" aria-label="Scan this card" disabled></button></div>
+    <p class="small center">No camera? <label class="linkbtn">Choose a photo<input type="file" id="scanfile" accept="image/*" hidden></label></p>
+    <div id="scanres"></div></div>`, () => { stream?.getTracks().forEach(t => t.stop()); });
+  let stream = null; const vid = $('#scanvid'), msg = $('#scanmsg');
+  getOcr().catch(() => {}); // start loading the reader while the camera opens
+  (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      if (sheet.hidden) { stream.getTracks().forEach(t => t.stop()); return; }
+      vid.srcObject = stream; await vid.play().catch(() => {});
+      msg.textContent = 'Line the card up with the frame'; $('#shutter').disabled = false;
+    } catch (e) { msg.textContent = 'Camera unavailable. Allow camera access, or choose a photo below.'; }
+  })();
+  const run = async canvas => {
+    const res = $('#scanres'); $('#shutter').disabled = true;
+    res.innerHTML = '<p class="loading" id="scanprog" style="padding:20px 0">Reading the card…</p>';
+    try {
+      const r = await readCard(canvas, (s, p) => { const el = $('#scanprog'); if (el) el.textContent = /load|init/i.test(s) ? `Getting the text reader ready${p ? ' ' + Math.round(p * 100) + '%' : ''}… (first scan only)` : 'Reading the card…'; });
+      const num = parseNumber(r.bottom) || parseNumber(r.name);
+      const name = cleanName(r.name);
+      const list = await findScanned(name, num, r.bottom);
+      if (sheet.hidden) return;
+      res.innerHTML = `<div class="scanread"><span>Read <b>${esc(name || '–')}</b>${num ? ` · <b>${esc(num.num)}${num.total ? '/' + esc(num.total) : ''}</b>` : ''}</span><button class="linkbtn" id="scanedit">Fix</button></div>
+        <form class="scanfix" id="scanfix" hidden><input class="field nosrch" name="n" value="${esc(name)}" placeholder="Card name" aria-label="Card name"><input class="field nosrch" name="no" value="${esc(num ? num.num + (num.total ? '/' + num.total : '') : '')}" placeholder="Number, e.g. 58/102" aria-label="Card number" inputmode="text"><button class="btn pri">Search</button></form>
+        ${list.length ? `<p class="small">${list[0].score >= 1.4 ? 'Best match first. Tap your card to see its price.' : 'Tap the one that matches your card.'}</p><div class="grid v3 scangrid">${list.map((c, i) => `<div class="tile ${S.cards[c.id] ? 'some' : 'none'} ${i === 0 && c.score >= 1.4 ? 'best' : ''}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.setName)}">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn">${esc(c.setName)}</div></div>`).join('')}</div>`
+          : `<div class="empty">Couldn't match that card. Tap <b>Fix</b> to type the name or number, or try again closer up with less glare.</div>`}`;
+      res.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('#scanedit').onclick = () => { $('#scanfix').hidden = !$('#scanfix').hidden; };
+      $('#scanfix').onsubmit = async e => { e.preventDefault(); const f = e.target; const n2 = parseNumber(f.no.value.replace(/\s/g, '')) || (f.no.value.trim() ? { num: f.no.value.trim() } : null);
+        res.querySelector('.scangrid, .empty')?.replaceWith(Object.assign(document.createElement('p'), { className: 'loading', textContent: 'Searching…' }));
+        const l2 = await findScanned(f.n.value, n2, ''); const tmp = document.createElement('div');
+        tmp.innerHTML = l2.length ? `<div class="grid v3 scangrid">${l2.map(c => `<div class="tile ${S.cards[c.id] ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn">${esc(c.setName)}</div></div>`).join('')}</div>` : '<div class="empty">No cards match that.</div>';
+        res.querySelector('.loading')?.replaceWith(tmp.firstElementChild); };
+    } catch (e) { res.innerHTML = `<div class="empty">Couldn't read that: ${esc(e.message)}. Try again.</div>`; }
+    $('#shutter') && ($('#shutter').disabled = !stream);
+  };
+  $('#shutter').onclick = () => {
+    if (!vid.videoWidth) return;
+    // map the on-screen frame onto the video picture (the video fills its box, cropped like object-fit: cover)
+    const box = $('#scanview').getBoundingClientRect(), fr = $('.scanframe i').getBoundingClientRect();
+    const k = Math.max(box.width / vid.videoWidth, box.height / vid.videoHeight);
+    const ox = (vid.videoWidth * k - box.width) / 2, oy = (vid.videoHeight * k - box.height) / 2;
+    const mx = fr.width * 0.06, my = fr.height * 0.04; // a little extra around the frame
+    let sx = (fr.left - box.left + ox - mx) / k, sy = (fr.top - box.top + oy - my) / k, sw = (fr.width + 2 * mx) / k, sh = (fr.height + 2 * my) / k;
+    sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(sw, vid.videoWidth - sx); sh = Math.min(sh, vid.videoHeight - sy);
+    const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+    c.getContext('2d').drawImage(vid, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    if (navigator.vibrate) navigator.vibrate(10);
+    run(c);
+  };
+  $('#scanfile').onchange = async e => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const img = await createImageBitmap(f); const c = document.createElement('canvas');
+    // a photo is assumed to be mostly card; trim to the card's shape around the centre
+    let w = img.width, h = img.height; if (w / h > 63 / 88) w = h * 63 / 88; else h = w * 88 / 63;
+    c.width = Math.round(w); c.height = Math.round(h);
+    c.getContext('2d').drawImage(img, (img.width - w) / 2, (img.height - h) / 2, w, h, 0, 0, w, h);
+    run(c);
+  };
+  $('#scanres').addEventListener('click', e => { const b = e.target.closest('.art'); if (b) { stream?.getTracks().forEach(t => t.stop()); openCard(b.dataset.id, null, null, null, () => {}); } });
+}
+
+/* ---------- CSV import (Collectr) ---------- */
+function parseCSV(text) {
+  text = text.replace(/^﻿/, '');
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(f); f = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += ch;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  const head = (rows.shift() || []).map(h => h.trim());
+  return rows.filter(r => r.some(x => x.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+}
+const col = (r, ...names) => { for (const n of names) { const k = Object.keys(r).find(k => k.toLowerCase().startsWith(n.toLowerCase())); if (k && r[k] !== '') return r[k]; } return ''; };
+function variantFromCollectr(s) {
+  const n = String(s || '').toLowerCase();
+  if (!n || n === 'normal' || n === 'unlimited') return { key: 'normal' };
+  if (n === 'holofoil' || n === 'holo' || n === 'unlimited holofoil') return { key: 'holo' };
+  if (n === 'reverse holofoil' || n === 'reverse holo') return { key: 'reverse' };
+  if (n.startsWith('1st edition')) return { key: 'firstEdition' };
+  // anything else (Poké Ball / Master Ball patterns, stamps): keep it as its own variant
+  return { key: 'c:' + slug(s), label: s };
+}
+// strip TCGplayer-style prefixes like "SV08: Surging Sparks" or "SWSH12: Silver Tempest"
+const cleanSetName = s => normName(String(s).replace(/^[A-Z0-9]{2,8}:\s*/, ''));
+function matchSet(name, allSets) {
+  const n = cleanSetName(name); if (!n) return null;
+  let hit = allSets.find(s => normName(s.name) === n);
+  if (!hit) hit = allSets.find(s => normName(s.name).replace(/^(scarlet and violet|sword and shield|sun and moon|mega evolution) /, '') === n);
+  if (!hit) { const c = allSets.filter(s => normName(s.name).includes(n) || n.includes(normName(s.name))); if (c.length === 1) hit = c[0]; }
+  return hit || null;
+}
+async function analyseImport(rows, onProg) {
+  const series = await getSeriesFull();
+  const allSets = series.flatMap(s => s.sets || []);
+  const out = { matched: [], unmatched: [], skipped: 0 };
+  const groups = new Map();
+  for (const r of rows) {
+    const cat = col(r, 'Category');
+    const q = parseInt(col(r, 'Quantity') || '1', 10);
+    if ((cat && !/pok/i.test(cat)) || !q || q < 0 || /^true$/i.test(col(r, 'Watchlist'))) { out.skipped++; continue; }
+    const setName = col(r, 'Set');
+    (groups.get(setName) || groups.set(setName, []).get(setName)).push({ r, q });
+  }
+  let gi = 0;
+  for (const [setName, items] of groups) {
+    onProg && onProg(++gi, groups.size, setName);
+    const s = matchSet(setName, allSets);
+    const set = s ? await getSet(s.id).catch(() => null) : null;
+    for (const { r, q } of items) {
+      const name = col(r, 'Product Name', 'Name'), num = col(r, 'Card Number', 'Number'), vari = col(r, 'Variance', 'Printing', 'Variant');
+      const base = { setName, name, num, vari, q, grade: col(r, 'Grade') };
+      if (!set) { out.unmatched.push({ ...base, why: s ? 'Set not available yet' : 'Set not found' }); continue; }
+      const nn = normNum(num), nm = normName(name);
+      let card = nn && set.cards.find(c => normNum(c.localId) === nn && (!nm || normName(c.name) === nm || normName(c.name).startsWith(nm.split(' ')[0])));
+      if (!card && nn) card = set.cards.find(c => normNum(c.localId) === nn);
+      if (!card) card = set.cards.find(c => normName(c.name) === nm);
+      if (!card) { out.unmatched.push({ ...base, why: `Card not in ${set.name}` }); continue; }
+      out.matched.push({ ...base, card: { id: card.id, name: card.name, localId: card.localId }, set: { id: set.id, name: set.name, logo: set.logo }, v: variantFromCollectr(vari) });
+    }
+  }
+  return out;
+}
+function applyImport(res, mode) {
+  if (mode === 'replace') { S.cards = {}; }
+  for (const m of res.matched) {
+    if (m.v.label) { S.names[m.v.key] = m.v.label; (S.cardCustom[m.card.id] ||= []).some(c => c.key === m.v.key) || S.cardCustom[m.card.id].push({ key: m.v.key, label: m.v.label }); }
+    setQty(m.card.id, m.v.key, qty(m.card.id, m.v.key) + m.q);
+    if (!S.summaries[m.set.id]) S.summaries[m.set.id] = { name: m.set.name, logo: m.set.logo || '', base: [0, 0], master: [0, 0], value: 0, t: Date.now() };
+    S.summaries[m.set.id].t = Date.now();
+  }
+  // keep unmatched rows so they can be retried once the database catches up
+  const key = u => [u.setName, u.num, u.name, u.vari].join('|');
+  const have = new Set(S.pending.map(key));
+  for (const u of res.unmatched) if (!have.has(key(u))) S.pending.push(u);
+  save();
+}
+async function retryPending() {
+  if (!S.pending.length) return 0;
+  const rows = S.pending.map(u => ({ Category: 'Pokemon', Set: u.setName, 'Product Name': u.name, 'Card Number': u.num, Variance: u.vari, Quantity: String(u.q), Grade: u.grade || '' }));
+  const res = await analyseImport(rows);
+  S.pending = [];
+  applyImport(res, 'merge');
+  return res.matched.length;
+}
+
+/* ---------- settings ---------- */
+async function viewSettings(tok) {
+  const fx = await getFx();
+  if (tok !== routeToken) return;
+  const nCards = Object.keys(S.cards).length;
+  view.innerHTML = `<div class="hdr"><h1 class="title">Settings</h1></div>
+    <div class="panel"><h2>Import from Collectr</h2>
+      <p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
+      <div class="row"><label class="btn pri" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
+      <div id="impres"></div>
+      ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
+        <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
+    </div>
+    <div class="panel" id="cloudbox"></div>
+    <div class="panel" id="sharebox">${sharesPanelHTML()}</div>
+    <div class="panel"><h2>Backup file</h2>
+      <p>${cloud.status().signedIn ? 'A file copy of your collection' : `Without cloud backup your collection (${nCards} cards) lives in this browser only. Download a copy now and then`}, to keep or to move to another device.</p>
+      <div class="row"><button class="btn pri" id="exp">Download backup</button><button class="btn" id="copyexp">Copy backup</button><label class="btn" for="impfile">Restore backup</label><input type="file" id="impfile" accept=".json,application/json" hidden></div>
+      <textarea class="out" id="expout" hidden readonly></textarea>
+    </div>
+    <div class="panel"><h2>Prices</h2>
+      <div class="form">
+        <label>Price source<select id="src"><option value="tcgplayer">TCGplayer (US market, USD)</option><option value="cardmarket">Cardmarket (EU market, EUR)</option></select></label>
+        <label>Exchange rate, 1 USD in AUD<input type="number" id="fxo" step="0.0001" min="0.5" max="3" inputmode="decimal" placeholder="${fx.manual ? '' : fx.AUD.toFixed(4) + ' (live)'}" value="${esc(S.settings.fxOverride ?? '')}"></label>
+      </div>
+      <p class="note">No free source offers Australian prices. Values are US (or EU) market prices converted to AUD at the daily rate${fx.date ? ` (${esc(fx.date)})` : ''}. Treat them as a guide. Use a card's manual price when you know the local value.</p>
+    </div>
+    <div class="panel"><h2>Data</h2><p class="small">Card data and images: TCGdex. Exchange rates: Frankfurter. Not affiliated with or endorsed by The Pokémon Company.</p>
+      <div class="row"><button class="btn" id="clrcache">Clear cached card data</button><button class="btn ghost" id="wipe">Delete my collection</button></div></div>`;
+  $('#src').value = S.settings.source;
+  $('#src').onchange = e => { S.settings.source = e.target.value; save(); toast('Price source saved'); };
+  $('#fxo').onchange = e => { const v = parseFloat(e.target.value); S.settings.fxOverride = v > 0 ? v : null; save(); toast(v > 0 ? 'Manual rate saved' : 'Using live rate'); };
+  const renderCloud = () => {
+    const box = $('#cloudbox'); if (!box) return;
+    const st = cloud.status();
+    if (!st.enabled) { box.innerHTML = `<h2>Cloud backup</h2><p class="small">Not set up yet. Once it is, sign in here to back up and sync your collection.</p>`; return; }
+    if (!st.signedIn) {
+      box.innerHTML = `<h2>Cloud backup</h2><p>Sign in to back up your collection and sync it across devices. We'll email you a sign-in link, so there's no password.</p>
+        <form class="form" id="cloudform"><label>Email<input type="email" name="email" required autocomplete="email" inputmode="email" placeholder="you@example.com"></label><button class="btn pri">Email me a sign-in link</button></form><p class="small" id="cloudmsg"></p>`;
+      $('#cloudform').onsubmit = async e => { e.preventDefault(); const b = e.target.querySelector('button'), m = $('#cloudmsg'); b.disabled = true; try { await cloud.sendLink(new FormData(e.target).get('email').trim()); m.textContent = 'Check your email and tap the link on this device. It opens the app signed in.'; } catch (err) { m.textContent = err.message; b.disabled = false; } };
+      return;
+    }
+    const when = st.at ? new Date(st.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not yet';
+    box.innerHTML = `<h2>Cloud backup</h2><p>${st.state === 'syncing' ? 'Syncing…' : st.state === 'error' ? `<span style="color:var(--down)">Last sync failed: ${esc(st.lastErr)}</span>` : `On. Last synced ${esc(when)}.`}</p>
+      <p class="small">Signed in${st.email ? ' as ' + esc(st.email) : ''}. Changes sync a few seconds after you make them.</p>
+      <div class="row"><button class="btn" id="syncnow">Sync now</button><button class="btn ghost" id="signout">Sign out</button></div>`;
+    $('#syncnow').onclick = () => cloud.pull();
+    $('#signout').onclick = e => { if (e.target.dataset.sure) { cloud.signOut(); renderCloud(); toast('Signed out. Your collection stays on this phone.'); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to sign out'; } };
+  };
+  renderCloud(); cloud.onPanel(renderCloud);
+  $('#sharebox').onclick = e => { const b = e.target.closest('[data-shopen]'); if (!b) return; const [k, sc] = b.dataset.shopen.split('|'); openShare(k, sc, k === 'set' ? (S.summaries[sc]?.name || 'Set') : k === 'want' ? 'Want list' : 'Collection'); };
+  if (cloud.status().signedIn && !cloud.status().email) cloud.user().then(renderCloud);
+  const backup = () => JSON.stringify({ app: 'master-binder', exported: new Date().toISOString(), ...S, summaries: undefined }, null, 1);
+  $('#exp').onclick = () => {
+    const d = new Date(), name = `master-binder-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([backup()], { type: 'application/json' })), download: name });
+    document.body.append(a); a.click(); a.remove(); toast('Backup downloaded');
+  };
+  $('#copyexp').onclick = async () => { const t = backup(); const ta = $('#expout'); ta.hidden = false; ta.value = t; try { await navigator.clipboard.writeText(t); toast('Backup copied'); } catch { ta.select(); } };
+  $('#impfile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const j = JSON.parse(await f.text()); if (j.app !== 'master-binder' || typeof j.cards !== 'object') throw new Error('Not a Master Binder backup');
+      const keep = S.summaries; S = Object.assign(blankStore(), j); delete S.app; delete S.exported; S.summaries = keep || {}; save(); toast('Backup restored'); route();
+    } catch (err) { toast(err.message || 'Could not read that file'); }
+  };
+  $('#csvfile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+    const box = $('#impres'); box.innerHTML = '<p class="loading">Reading file…</p>';
+    try {
+      const rows = parseCSV(await f.text());
+      if (!rows.length || !('Set' in rows[0] || Object.keys(rows[0]).some(k => /^set$/i.test(k)))) throw new Error('That file has no Set column. Is it a Collectr export?');
+      const res = await analyseImport(rows, (i, n, s) => { box.innerHTML = `<p class="loading">Matching set ${i} of ${n}: ${esc(s)}…</p>`; });
+      const sets = [...new Map(res.matched.map(m => [m.set.id, m.set.name])).values()];
+      box.innerHTML = `<p><b>${res.matched.length}</b> of ${rows.length} rows matched${sets.length ? ` across ${esc(sets.join(', '))}` : ''}.${res.skipped ? ` ${res.skipped} skipped (zero quantity, watchlist or not Pokémon).` : ''}</p>
+        ${res.unmatched.length ? `<p class="note">${res.unmatched.length} ${res.unmatched.length === 1 ? 'row' : 'rows'} couldn't be matched. ${res.unmatched.length === 1 ? 'It' : 'They'}'ll be kept and retried later, so a brand new set can catch up.</p>
+          <div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Why</th></tr></thead><tbody>${res.unmatched.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Why">${esc(u.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        <div class="row" style="margin-top:12px"><button class="btn pri" id="doimp" ${res.matched.length || res.unmatched.length ? '' : 'disabled'}>Add to my collection</button>${nCards ? '<button class="btn" id="doreplace">Replace my collection</button>' : ''}<button class="btn ghost" id="cancelimp">Cancel</button></div>
+        <p class="small">Add keeps what you already have and adds these quantities on top. Replace clears your current cards first.</p>`;
+      const done = mode => { applyImport(res, mode); toast(`Imported ${res.matched.length} cards`); location.hash = sets.length === 1 ? '#/set/' + encodeURIComponent(res.matched[0].set.id) : '#/'; };
+      $('#doimp').onclick = () => done('merge');
+      $('#doreplace') && ($('#doreplace').onclick = () => { if ($('#doreplace').dataset.sure) done('replace'); else { $('#doreplace').dataset.sure = 1; $('#doreplace').textContent = 'Tap again to replace'; } });
+      $('#cancelimp').onclick = () => { box.innerHTML = ''; };
+    } catch (err) { box.innerHTML = `<p class="note">${esc(err.message || 'Import failed')}</p>`; }
+  };
+  $('#retry') && ($('#retry').onclick = async e => { e.target.disabled = true; const n = await retryPending().catch(() => 0); toast(n ? `Matched ${n} more rows` : 'Still no match. Try again in a few days.'); route(); });
+  $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
+  $('#droppend') && ($('#droppend').onclick = e => { if (e.target.dataset.sure) { S.pending = []; save(); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to discard'; } });
+  $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Cache cleared'); };
+  $('#wipe').onclick = e => { if (e.target.dataset.sure) { S = blankStore(); save(); toast('Collection deleted'); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete everything'; } };
+}
+
+/* ---------- cloud sync (Supabase, optional: off until config.js has a URL and key) ---------- */
+const cloud = (() => {
+  const CFG = window.MB_CONFIG || {};
+  const url = String(CFG.supabaseUrl || '').replace(/\/$/, ''), key = String(CFG.supabaseAnonKey || '');
+  const enabled = !!(url && key);
+  const SK = 'mb.session.v1', SY = 'mb.sync.v1';
+  const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  let sess = read(SK), sync = read(SY) || {}, state = 'idle', lastErr = '', pushT, busy = false;
+  const setSess = s => { sess = s; write(SK, s); };
+  const setSync = s => { sync = { ...sync, ...s }; write(SY, sync); };
+
+  // only the parts that matter decide whether two copies differ; caches and history don't
+  const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
+  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {}, w: d.want || {}, pd: d.paid || {}, sh: d.myShares || [], ...(Object.keys(d.mons || {}).length ? { mo: d.mons } : {}) }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
+  const snapshot = () => { const { summaries, ...rest } = S; return rest; };
+  const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length;
+
+  function takeRedirect() {
+    const h = location.hash;
+    if (!/access_token=|error_description=/.test(h)) return null;
+    const p = new URLSearchParams(h.replace(/^#\/?/, ''));
+    history.replaceState(null, '', location.pathname + location.search + '#/settings');
+    if (p.get('error_description')) return { error: p.get('error_description').replace(/\+/g, ' ') };
+    setSess({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_at: Date.now() + (+p.get('expires_in') || 3600) * 1000 });
+    return { ok: true };
+  }
+  async function token() {
+    if (!sess) return null;
+    if (Date.now() < sess.expires_at - 60e3) return sess.access_token;
+    const r = await fetch(`${url}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sess.refresh_token }) });
+    if (!r.ok) { if (r.status >= 400 && r.status < 500) setSess(null); return null; }
+    const j = await r.json();
+    setSess({ ...sess, access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + j.expires_in * 1000 });
+    return sess.access_token;
+  }
+  async function user() {
+    if (sess?.user) return sess.user;
+    const t = await token(); if (!t) return null;
+    const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey: key, Authorization: 'Bearer ' + t } });
+    if (!r.ok) return null;
+    const u = await r.json(); setSess({ ...sess, user: { id: u.id, email: u.email } }); return sess.user;
+  }
+  async function rest(path, opts = {}) {
+    const t = await token(); if (!t) throw new Error('Signed out');
+    const r = await fetch(`${url}/rest/v1/${path}`, { ...opts, headers: { apikey: key, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    if (!r.ok) throw new Error(`Cloud error ${r.status}`);
+    const txt = await r.text(); return txt ? JSON.parse(txt) : null;
+  }
+  async function sendLink(email) {
+    const r = await fetch(`${url}/auth/v1/otp?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, create_user: true }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.msg || j.error_description || j.message || 'Could not send the sign-in link'); }
+  }
+  function signOut() { setSess(null); setSync({ hash: null, at: null }); state = 'idle'; }
+
+  async function push() {
+    const u = await user(); if (!u) return;
+    const data = snapshot(), h = hash(data);
+    await rest('collections?on_conflict=user_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: u.id, data, updated_at: new Date().toISOString() }) });
+    setSync({ hash: h, at: Date.now() });
+    if (typeof refreshShares === 'function') setTimeout(() => refreshShares().catch(() => {}), 500);
+  }
+  function adopt(data) {
+    const keep = S.summaries;
+    S = Object.assign(blankStore(), data); S.summaries = keep || {}; S.settings = Object.assign(blankStore().settings, S.settings || {});
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {}
+    setSync({ hash: hash(S), at: Date.now() });
+  }
+  function combine(a, b) {
+    const out = Object.assign(blankStore(), b, a);
+    out.cards = {};
+    for (const src of [a.cards || {}, b.cards || {}]) for (const [id, vs] of Object.entries(src)) for (const [v, q] of Object.entries(vs)) { const c = out.cards[id] ||= {}; c[v] = Math.max(c[v] || 0, q); }
+    out.cardCustom = { ...(b.cardCustom || {}) };
+    for (const [id, list] of Object.entries(a.cardCustom || {})) { const l = out.cardCustom[id] ||= []; for (const x of list) l.some(y => y.key === x.key) || l.push(x); }
+    out.setRules = { ...(b.setRules || {}) };
+    for (const [id, list] of Object.entries(a.setRules || {})) { const l = out.setRules[id] ||= []; for (const x of list) l.some(y => y.key === x.key) || l.push(x); }
+    out.priceOverride = { ...(b.priceOverride || {}), ...(a.priceOverride || {}) };
+    out.names = { ...(b.names || {}), ...(a.names || {}) };
+    out.want = { ...(b.want || {}), ...(a.want || {}) };
+    out.paid = { ...(b.paid || {}), ...(a.paid || {}) };
+    out.mons = { ...(b.mons || {}), ...(a.mons || {}) };
+    out.myShares = [...(a.myShares || []), ...(b.myShares || []).filter(x => !(a.myShares || []).some(y => y.id === x.id))];
+    const pk = u => [u.setName, u.num, u.name, u.vari].join('|'), seen = new Set();
+    out.pending = [...(a.pending || []), ...(b.pending || [])].filter(u => !seen.has(pk(u)) && seen.add(pk(u)));
+    return out;
+  }
+  // decide which copy wins; asks only when both sides changed
+  async function pull({ quiet = false } = {}) {
+    if (!enabled || busy || !(await user())) return;
+    busy = true; state = 'syncing';
+    try {
+      const u = await user();
+      const rows = await rest(`collections?select=data,updated_at&user_id=eq.${u.id}`);
+      const local = snapshot(), lh = hash(local);
+      if (!rows?.length) { await push(); state = 'ok'; return; }
+      const cloudData = rows[0].data || {}, ch = hash(cloudData);
+      if (ch === lh) setSync({ hash: lh, at: Date.now() });
+      else if (sync.hash === lh || isEmpty(local)) { adopt(cloudData); toast('Collection updated from the cloud'); route(); }
+      else if (sync.hash === ch) await push();
+      else askConflict(local, cloudData, rows[0].updated_at);
+      state = 'ok'; lastErr = '';
+    } catch (e) { state = 'error'; lastErr = e.message; if (!quiet) toast('Cloud sync failed: ' + e.message); }
+    finally { busy = false; refreshPanel(); }
+  }
+  function askConflict(local, cloudData, at) {
+    const n = d => Object.values(d.cards || {}).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
+    openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 10px">Which collection should I keep?</h2>
+      <p class="sub" style="margin-bottom:14px">This phone and your cloud copy both have changes the other doesn't.</p>
+      <div class="panel"><b>This phone</b><p class="small">${n(local)} cards</p></div>
+      <div class="panel"><b>Cloud copy</b><p class="small">${n(cloudData)} cards · saved ${esc(new Date(at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p></div>
+      <div class="form"><button class="btn pri" data-pick="combine">Combine both (recommended)</button><button class="btn" data-pick="cloud">Use the cloud copy</button><button class="btn" data-pick="local">Keep this phone's copy</button></div>
+      <p class="small" style="margin-top:10px">Combine keeps every card from both, using the higher quantity where they differ.</p>`);
+    sheetBody.onclick = async e => {
+      const p = e.target.closest('[data-pick]')?.dataset.pick; if (!p) return;
+      if (p === 'cloud') adopt(cloudData);
+      if (p === 'combine') adopt(combine(local, cloudData));
+      closeSheet();
+      try { await push(); toast(p === 'cloud' ? 'Using the cloud copy' : p === 'combine' ? 'Combined and synced' : 'Kept this phone’s copy'); } catch (err) { toast('Cloud sync failed: ' + err.message); }
+      route();
+    };
+  }
+  // called after every local save: push real changes a moment later
+  function changed() {
+    if (!enabled || !sess) return;
+    if (hash(snapshot()) === sync.hash) return;
+    clearTimeout(pushT);
+    pushT = setTimeout(async () => { if (busy) return changed(); state = 'syncing'; refreshPanel(); try { await push(); state = 'ok'; lastErr = ''; } catch (e) { state = 'error'; lastErr = e.message; } refreshPanel(); }, 2500);
+  }
+  async function priceHistory(cardId) {
+    if (!enabled || !sess) return null;
+    try { return await rest(`prices?select=day,variant,aud&card_id=eq.${encodeURIComponent(cardId)}&order=day.asc&limit=1000`); } catch { return null; }
+  }
+  async function valueHistory() {
+    if (!enabled || !sess) return null;
+    try { const u = await user(); return await rest(`value_history?select=day,aud&user_id=eq.${u.id}&order=day.asc&limit=1000`); } catch { return null; }
+  }
+  function status() {
+    if (!enabled) return { enabled };
+    return { enabled, signedIn: !!sess, email: sess?.user?.email, state, lastErr, at: sync.at };
+  }
+  let panelHook = null;
+  function refreshPanel() { panelHook && panelHook(); }
+  const shares = {
+    save: async row => { const u = await user(); if (!u) throw new Error('Sign in first'); await rest('shares?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ ...row, user_id: u.id, updated_at: new Date().toISOString() }) }); },
+    remove: id => rest(`shares?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  };
+  return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, shares, onPanel: f => { panelHook = f; } };
+})();
+// merge daily cloud points into a local [day, value] series
+function mergeSeries(local, rows, max) {
+  const m = new Map((local || []).map(p => [p[0], p[1]]));
+  const t = today();
+  for (const r of rows || []) if (!(r.day === t && m.has(t))) m.set(r.day, +r.aud);
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-max);
+}
+
+/* ---------- overlay scroll indicator ---------- */
+{
+  const bar = $('#sbar'); let hideT, raf = 0;
+  const place = () => {
+    raf = 0;
+    const vh = innerHeight, dh = document.documentElement.scrollHeight;
+    if (dh <= vh + 2) { bar.classList.remove('show'); return; }
+    const h = Math.max(36, vh * vh / dh), y = scrollY / (dh - vh) * (vh - h);
+    bar.style.height = h + 'px'; bar.style.transform = `translateY(${y}px)`;
+    bar.classList.add('show'); clearTimeout(hideT); hideT = setTimeout(() => bar.classList.remove('show'), 700);
+  };
+  addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(place); }, { passive: true });
+}
+
+/* ---------- start ---------- */
+const signingIn = cloud.enabled && /access_token=/.test(location.hash);
+route();
+if (cloud.enabled) {
+  if (!signingIn) cloud.pull({ quiet: true });
+  let lastPull = Date.now();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastPull > 60e3) { lastPull = Date.now(); cloud.pull({ quiet: true }); } });
+  addEventListener('online', () => cloud.pull({ quiet: true }));
+}
+// quietly retry unmatched imports once a day
+if (S.pending.length && Date.now() - (S.lastRetry || 0) > DAY) { S.lastRetry = Date.now(); save(); retryPending().then(n => n && toast(`${n} imported cards matched now`)).catch(() => {}); }
+if (false) { // preview copy: no service worker
+  // check for a new version on every open, and offer a refresh when it lands
+  const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) toast('New version ready', () => location.reload(), 'Refresh', 15000); });
+}
+}
