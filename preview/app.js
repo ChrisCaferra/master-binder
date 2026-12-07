@@ -272,7 +272,7 @@ async function viewBinder(tok) {
 }
 function ring(p) {
   const deg = Math.min(100, p) * 3.6;
-  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(${p >= 100 ? '#ffe66e' : '#7afcff'} ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
+  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(from 0deg,#ff6ec7,#7afcff ${deg * .6}deg,#ffe66e ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
 }
 function setRow(id, name, logo, sum, count) {
   const m = sum?.master, b = sum?.base;
@@ -328,7 +328,7 @@ function vShort(v) {
   if (VSHORT[v.key]) return VSHORT[v.key];
   const words = String(v.label || '').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => w && !/^holo(foil)?$/i.test(w));
   const ini = words.map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('');
-  return ini.length > 4 ? ini.slice(0, 4) : ini || '?';
+  return ini.length > 3 ? ini.slice(0, 3) : ini || '?';
 }
 function vName(v) {
   const base = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse', firstEdition: '1st Ed', wPromo: 'W Promo' }[v.key];
