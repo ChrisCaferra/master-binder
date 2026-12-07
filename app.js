@@ -105,12 +105,38 @@ async function pool(items, n, fn, onEach) {
 const imgUrl = (base, q = 'low') => base ? `${base}/${q}.webp` : '';
 const logoUrl = base => base ? `${base}.webp` : '';
 // some sets have no logo in the card database, or only a PNG: try PNG, then fall back to a name badge
-function logoFail(img) { const png = img.dataset.png; if (png && !img.dataset.tried) { img.dataset.tried = 1; img.src = png; return; } const b = img.parentElement?.querySelector('.ph'); if (b) b.hidden = false; img.remove(); }
+function logoFail(img) {
+  const png = img.dataset.png; if (png && !img.dataset.tried) { img.dataset.tried = 1; img.src = png; return; }
+  const box = img.parentElement, b = box?.querySelector('.ph');
+  if (img.classList.contains('slogo')) { const n = img.dataset.name; img.remove(); if (n && box) { box.insertAdjacentHTML('afterbegin', `<span class="slogo-alt" data-name="${esc(n)}" hidden></span>`); fillAltLogos(box); } return; }
+  if (b) b.hidden = false; img.remove(); if (box) fillAltLogos(box);
+}
+// second logo source for sets the card database has no logo for: the Pokémon TCG API's set list, matched by name
+const normSet = n => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/pokemon|tcg|&|and/g, '').replace(/[^a-z0-9]/g, '');
+let altLogoP = null;
+function altLogoMap() {
+  return altLogoP ||= (async () => {
+    let list = null;
+    try { const j = await cached('altsets', 'https://api.pokemontcg.io/v2/sets?select=name,images&pageSize=250', 7 * DAY); list = j?.data || j; } catch {}
+    if (!Array.isArray(list)) try { list = await cached('altsets2', 'https://raw.githubusercontent.com/PokemonTCG/pokemon-tcg-data/master/sets/en.json', 7 * DAY); } catch {}
+    const map = {}; for (const x of Array.isArray(list) ? list : []) if (x?.images?.logo && /^https:\/\/images\.pokemontcg\.io\//.test(x.images.logo)) map[normSet(x.name)] ||= x.images.logo;
+    return map;
+  })().catch(() => ({}));
+}
+async function fillAltLogos(root) {
+  const els = [...(root || document).querySelectorAll('.logo .ph:not([hidden])[data-name], .slogo-alt[data-name]')]; if (!els.length) return;
+  const map = await altLogoMap();
+  for (const el of els) {
+    const url = map[normSet(el.dataset.name)]; if (!url || !el.isConnected) continue;
+    if (el.classList.contains('slogo-alt')) el.outerHTML = `<img class="slogo" src="${esc(url)}" alt="">`;
+    else { el.hidden = true; el.insertAdjacentHTML('beforebegin', `<img src="${esc(url)}" alt="" loading="lazy" onerror="this.nextElementSibling.hidden=false;this.remove()">`); }
+  }
+}
 function setBadge(name, logo) {
   const words = String(name || '').replace(/[^\p{L}\p{N}& ]/gu, ' ').split(/\s+/).filter(w => w && !/^(and|the|of|&)$/i.test(w));
   const num = words.find(w => /^\d{2,}$/.test(w));
   const txt = num || (words.length > 1 ? words.slice(0, 3).map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('') : (words[0] || '?').slice(0, 4).toUpperCase());
-  return `<span class="ph" ${logo ? 'hidden' : ''}>${esc(txt)}</span>`;
+  return `<span class="ph" data-name="${esc(name)}" ${logo ? 'hidden' : ''}>${esc(txt)}</span>`;
 }
 
 /* ---------- variants and prices ---------- */
@@ -484,6 +510,8 @@ async function viewSetBinder(id, tok) {
   draw();
 }
 
+// fill missing set logos from the second source whenever a screen renders
+{ let t; new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => fillAltLogos(view), 120); }).observe(view, { childList: true, subtree: true }); }
 /* ---------- routing ---------- */
 let routeToken = 0;
 function route() {
@@ -638,7 +666,7 @@ async function viewSet(id, tok) {
       <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
       <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
       <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
-      ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" data-png="${esc(set.logo)}.png" onerror="logoFail(this)">` : ''}
+      ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" data-png="${esc(set.logo)}.png" data-name="${esc(set.name)}" onerror="logoFail(this)">` : `<span class="slogo-alt" data-name="${esc(set.name)}" hidden></span>`}
       <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
       <h1 class="title">${esc(set.name)}</h1>
     </header>
