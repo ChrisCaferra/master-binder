@@ -434,3 +434,26 @@ textarea.out{border-radius:20px;padding:12px 16px}
 .shlink{border-radius:22px;padding:12px 18px}
 .form input[type=email]{min-height:46px;border:1px solid var(--edge);background:#13141a;font-size:16px;color:var(--ink)}
 .fseg.bv-seg{margin:0}
+/* scan a card */
+.srow{display:flex;gap:10px;margin:0 0 14px}
+.srow .field{flex:1}
+.scanbtn{width:48px;height:48px;background:linear-gradient(180deg,#2a2b38,#1d1e28) padding-box,var(--foil) border-box;border:1.5px solid transparent;color:#fff}
+.scanbtn svg{width:22px;height:22px}
+.scancta{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:2px;width:100%;margin:0 0 18px;padding:14px 22px;border-radius:99px;background:var(--glass);border:1px solid var(--edge)}
+.scancta b{font-size:14.5px}.scancta span{font-size:13px;color:var(--mute)}
+.scan h2{font:700 20px var(--display);letter-spacing:-.01em;margin:6px 0 4px}
+.scanview{position:relative;margin:14px auto 0;aspect-ratio:3/4;width:100%;max-width:calc(56svh * .75);border-radius:26px;overflow:hidden;background:#000}
+.scanview video{width:100%;height:100%;object-fit:cover;display:block}
+.scanframe{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.scanframe i{height:84%;aspect-ratio:63/88;border-radius:14px;box-shadow:0 0 0 2000px rgba(0,0,0,.5),0 0 18px rgba(122,252,255,.35);outline:2px solid rgba(122,252,255,.9);outline-offset:-1px}
+.scanmsg{position:absolute;left:0;right:0;bottom:12px;margin:0;text-align:center;font:600 13px "Inter";text-shadow:0 1px 6px #000}
+.scanbtns{display:flex;justify-content:center;margin:14px 0 6px}
+.shutter{width:72px;height:72px;border-radius:50%;border:3px solid #fff;background:radial-gradient(circle,#fff 0 58%,transparent 60%);cursor:pointer;box-shadow:0 0 22px rgba(122,252,255,.25)}
+.shutter:disabled{opacity:.4;cursor:default}
+.shutter:active{transform:scale(.94)}
+.center{text-align:center}
+.scanread{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:14px 0 8px;padding:10px 18px;border-radius:99px;background:var(--glass2);font-size:13.5px}
+.scanfix{display:grid;gap:8px;margin-bottom:12px}
+.field.nosrch{background-image:none;padding-left:18px}
+.scangrid{margin-top:10px}
+.scangrid .tile.best .art{box-shadow:0 0 0 2px var(--cyan),0 8px 24px rgba(122,252,255,.25)}
