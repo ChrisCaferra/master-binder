@@ -19,7 +19,8 @@ const report = [];
 for (const s of sets) {
   const has = s.logo && (await ok(`${s.logo}.webp`) || await ok(`${s.logo}.png`));
   if (has) continue;
-  const cands = byName.get(norm(s.name)) || [];
+  const ALIAS = { svp: 'svp', sve: 'sve', wp: 'basep', mep: 'mep', mee: 'mee', '2023sv': 'mcd23', '2024sv': 'mcd24', rc: 'bw11', xya: 'xy0', '30th-c': 'me55', mfb: 'mfb' };
+  const cands = (ALIAS[s.id] ? alt.filter(a => a.id === ALIAS[s.id]) : []).concat(byName.get(norm(s.name)) || []);
   const pick = cands.find(a => norm(a.series) === norm(s.serie)) || cands[0];
   let saved = false;
   if (pick?.images?.logo) { const r = await fetch(pick.images.logo); if (r.ok) { await writeFile(`out/logos/${s.id}.png`, Buffer.from(await r.arrayBuffer())); saved = true; } }
