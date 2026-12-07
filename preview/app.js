@@ -149,11 +149,19 @@ function variantsFor(cardId, detail, setId) {
   const list = [];
   const add = (key, label, custom) => { if (!list.some(v => v.key === key)) list.push({ key, label, custom: !!custom }); };
   const v = detail?.variants;
-  if (v) BASE_VARIANTS.forEach(k => v[k] && add(k, VLABEL[k]));
-  // second-generation variant data: pick up stamped / patterned versions as extra slots
   const det = detail?.variants_detailed || detail?.variantsDetailed;
+  // some cards list a version that is really a different product (a deck or blister print with its own listing and
+  // no market price of its own), e.g. Pitch Black Spiritomb's "normal". The card's main listing is the one the
+  // priced versions share; a version tied to a different listing with no price of its own isn't part of the set.
+  const tp = d => d?.thirdParty?.tcgplayer;
+  const mainIds = Array.isArray(det) ? det.filter(d => tp(d) && d.pricing?.tcgplayer).map(tp) : [];
+  const mainId = mainIds.sort((a, b) => mainIds.filter(x => x === b).length - mainIds.filter(x => x === a).length)[0];
+  const isExtra = d => !!(mainId && tp(d) && tp(d) !== mainId && !d.pricing?.tcgplayer);
+  const onlyExtra = k => Array.isArray(det) && det.some(d => d?.type === k) && det.filter(d => d?.type === k).every(isExtra);
+  if (v) BASE_VARIANTS.forEach(k => v[k] && !onlyExtra(k) && add(k, VLABEL[k]));
+  // second-generation variant data: pick up stamped / patterned versions as extra slots
   if (Array.isArray(det)) for (const d of det) {
-    if (!d || (d.size && d.size !== 'normal')) continue;
+    if (!d || (d.size && d.size !== 'normal') || isExtra(d)) continue;
     const base = BASE_VARIANTS.includes(d.type) ? d.type : null;
     const extras = [d.subtype, ...(d.stamp || [])].filter(Boolean);
     if (base && !extras.length) { add(base, VLABEL[base]); continue; }
