@@ -1,0 +1,20 @@
+name: Find missing set logos
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: write
+jobs:
+  logos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/find-logos.mjs
+      - name: Put the results on the logo-import branch
+        run: |
+          mkdir -p /tmp/res && cp -r out/* /tmp/res/
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan logo-import && git rm -rfq . && cp -r /tmp/res/* . && git add -A && git commit -qm "Logo import results" && git push -f origin logo-import
