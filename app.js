@@ -28,7 +28,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 
 /* ---------- collection store (localStorage) ---------- */
 const KEY = 'mb.collection.v1';
-function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], settings: { source: 'tcgplayer', fxOverride: null } }; }
+function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, settings: { source: 'tcgplayer', fxOverride: null } }; }
 let S = blankStore();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
 S.settings = Object.assign(blankStore().settings, S.settings || {});
@@ -149,6 +149,25 @@ function priceFor(cardId, vkey, detail, fx) {
   return S.settings.source === 'cardmarket' ? (cm() || tp()) : (tp() || cm());
 }
 
+/* ---------- history (daily snapshots kept on this device) ---------- */
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function pushPoint(arr, v, max) { const d = today(); v = Math.round(v * 100) / 100; if (arr.length && arr[arr.length - 1][0] === d) arr[arr.length - 1][1] = v; else arr.push([d, v]); while (arr.length > max) arr.shift(); return arr; }
+function recordPrice(key, v) { if (v == null || isNaN(v)) return; S.ph[key] = pushPoint(S.ph[key] || [], v, 120); }
+function sparkSVG(points, h = 44) {
+  if (!points || points.length < 2) return '';
+  const vs = points.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1, n = points.length - 1;
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${(i / n * 300).toFixed(1)} ${(h - 4 - (p[1] - lo) / span * (h - 8)).toFixed(1)}`).join(' ');
+  const id = 'g' + Math.random().toString(36).slice(2, 7);
+  return `<svg class="spark" viewBox="0 0 300 ${h}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".6" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient></defs><path d="${d}" fill="none" stroke="url(#${id})" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function deltaSince(points, days) {
+  if (!points || points.length < 2) return null;
+  const cut = new Date(Date.now() - days * DAY); const cs = `${cut.getFullYear()}-${String(cut.getMonth() + 1).padStart(2, '0')}-${String(cut.getDate()).padStart(2, '0')}`;
+  const base = [...points].reverse().find(p => p[0] <= cs) || points[0];
+  const now = points[points.length - 1][1];
+  return { abs: now - base[1], pct: base[1] ? (now - base[1]) / base[1] * 100 : 0, from: base[0] };
+}
+
 /* ---------- set model ---------- */
 function isBase(card, set) { return /^\d+$/.test(card.localId) && parseInt(card.localId, 10) <= (set.cardCount?.official || 0); }
 function computeSet(set, details, fx) {
@@ -156,22 +175,26 @@ function computeSet(set, details, fx) {
   const rows = set.cards.map(c => {
     const d = details[c.id];
     const vs = variantsFor(c.id, d, set.id);
-    let ownedAny = false, ownedAll = true, best = null;
+    let ownedAny = false, ownedAll = true, best = null, ownedBest = null;
     const vrows = vs.map(v => {
       const q = qty(c.id, v.key), pr = priceFor(c.id, v.key, d, fx);
-      if (q) { ownedAny = true; if (pr) value += pr.aud * q; } else { ownedAll = false; if (pr) missingValue += pr.aud; }
+      if (q) { ownedAny = true; if (pr) { value += pr.aud * q; if (ownedBest == null || pr.aud > ownedBest) ownedBest = pr.aud; } } else { ownedAll = false; if (pr) missingValue += pr.aud; }
       if (pr && (best == null || pr.aud > best)) best = pr.aud;
       mTotal++; if (q) mOwned++;
       return { ...v, q, pr };
     });
     if (isBase(c, set)) { baseTotal++; if (ownedAny) baseOwned++; }
-    return { c, d, vrows, ownedAny, ownedAll, best };
+    return { c, d, vrows, ownedAny, ownedAll, best, ownedBest };
   });
   if (!baseTotal) { baseTotal = set.cardCount?.official || rows.length; baseOwned = rows.filter(r => r.ownedAny).length; }
   return { rows, baseOwned, baseTotal, mOwned, mTotal, value, missingValue };
 }
+const topOf = m => m.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b.ownedBest ?? -1) - (a.ownedBest ?? -1)).slice(0, 5)
+  .map(r => ({ id: r.c.id, name: r.c.name, image: r.c.image, aud: r.ownedBest }));
 function storeSummary(set, m, complete) {
-  S.summaries[set.id] = { name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: m.value, complete, t: Date.now() };
+  const top = topOf(m);
+  S.summaries[set.id] = { name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: m.value, complete, top, t: Date.now() };
+  if (complete) for (const r of m.rows) for (const v of r.vrows) if (v.q && v.pr && v.pr.src !== 'manual') recordPrice(r.c.id + '|' + v.key, v.pr.aud);
   save();
 }
 
@@ -180,35 +203,78 @@ let routeToken = 0;
 function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [p, a] = h.split('/');
-  document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === (p || 'home') || (p === 'set' && n.dataset.nav === 'home')));
+  const tab = p === 'set' ? 'sets' : (p || 'home');
+  document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
   closeSheet();
   const tok = ++routeToken;
   window.scrollTo(0, 0);
-  const r = p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewHome(tok);
+  const r = p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
   Promise.resolve(r).catch(e => { if (tok === routeToken) view.innerHTML = `<div class="empty">Couldn't load that. ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; });
 }
 addEventListener('hashchange', route);
 
-/* ---------- home ---------- */
-async function viewHome(tok) {
-  const sums = Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-')));
+/* ---------- binder (home) ---------- */
+const startedSets = () => Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-')));
+const artImg = (image, q = 'low', alt = '') => image ? `<img src="${esc(imgUrl(image, q))}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+async function viewBinder(tok) {
+  const sums = startedSets();
   const totalValue = sums.reduce((a, [, s]) => a + (s.value || 0), 0);
   const cardsOwned = Object.values(S.cards).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
+  const done = sums.filter(([, s]) => s.master?.[1] && s.master[0] >= s.master[1]).length;
+  if (sums.length) { S.history = pushPoint(S.history || [], totalValue, 400); save(); }
+  const wk = deltaSince(S.history, 7);
   const fx = await getFx();
   if (tok !== routeToken) return;
+  const top = sums.flatMap(([, s]) => s.top || []).sort((a, b) => (b.aud ?? -1) - (a.aud ?? -1)).slice(0, 5);
+  const order = [3, 1, 0, 2, 4]; // best card in the middle
+  const fanPos = [[-0.5, 0, 0], [-0.86, -8, 1], [-0.14, 8, 1], [-1.18, -15, 2], [0.18, 15, 2]];
+  const fan = top.length ? `<div class="fan">${order.map(i => top[i] && (() => { const [x, rot, depth] = fanPos[i]; return `<a href="#/set/${encodeURIComponent(top[i].id.replace(/-[^-]+$/, ''))}" class="${i === 0 ? 'mid' : ''}" style="transform:translateX(${x * 100}%) rotate(${rot}deg) translateY(${depth * 14}px);z-index:${5 - depth}"><span class="art foil ${i === 0 ? 'live' : ''}">${artImg(top[i].image, 'high', top[i].name)}</span><span class="cap"><b>${esc(top[i].name)}</b>${top[i].aud != null ? aud(top[i].aud) : ''}</span></a>`; })()).filter(Boolean).join('')}</div>`
+    : `<div class="fan"><div class="fanempty"><div><b>Your best cards land here.</b><br><span class="small">Tick cards in a set or import from Collectr.</span><br><br><a class="btn pri" href="#/sets">Browse sets</a> <a class="btn" href="#/settings">Import</a></div></div></div>`;
   view.innerHTML = `
-    <h1>Your binder</h1>
-    <p class="sub">Track every card and variant toward a master set.</p>
-    <div class="hero">
-      <div class="stat main"><b class="num">${aud(totalValue)}</b><span>Estimated value</span></div>
-      <div class="stat"><b class="num">${cardsOwned.toLocaleString('en-AU')}</b><span>Cards owned</span></div>
-      <div class="stat"><b class="num">${sums.length}</b><span>Sets started</span></div>
-    </div>
-    <p class="small">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). Values are converted US market prices, a guide only.</p>
-    ${S.pending.length ? `<p class="note">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for their set to appear in the card database. <a href="#/settings">Review</a></p>` : ''}
-    ${sums.length ? `<h2>In progress</h2><div class="sets">${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setTile(id, s.name, s.logo, s)).join('')}</div>` : ''}
-    <h2>All sets</h2>
-    <input class="field" id="q" type="search" placeholder="Filter sets, e.g. Surging Sparks" autocomplete="off" aria-label="Filter sets">
+    <div class="hdr"><h1 class="title">Binder</h1><div class="orb" aria-hidden="true"></div></div>
+    <section class="value">
+      <small>Collection value</small>
+      <span class="big num">${aud(totalValue)}</span>
+      ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Tracking daily from here' : 'Start a set to see your value'}</span>`}
+      ${sparkSVG((S.history || []).slice(-60))}
+      <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
+    </section>
+    ${fan}
+    ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
+    ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Chasing</h2><a href="#/sets">All sets</a></div>
+      ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
+    <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
+  // sets saved before the redesign have no top cards yet: fill them from cached data, then redraw once
+  const missingTop = sums.filter(([, s]) => !s.top);
+  if (missingTop.length && !viewBinder.filling) {
+    viewBinder.filling = true;
+    await pool(missingTop, 3, async ([id]) => {
+      const set = await getSet(id); const det = {};
+      await Promise.all(set.cards.map(async c => { const hit = await idb.get('card:' + c.id); if (hit) det[c.id] = hit.v; }));
+      S.summaries[id].top = topOf(computeSet(set, det, fx)); save();
+    });
+    viewBinder.filling = false;
+    if (tok === routeToken) viewBinder(tok);
+  }
+}
+function ring(p) {
+  const deg = Math.min(100, p) * 3.6;
+  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(from 0deg,#ff6ec7,#7afcff ${deg * .6}deg,#ffe66e ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
+}
+function setRow(id, name, logo, sum, count) {
+  const m = sum?.master, b = sum?.base;
+  const p = m && m[1] ? pct(m[0], m[1]) : 0;
+  const logoEl = `<div class="logo">${logo ? `<img src="${esc(logoUrl(logo))}" alt="" loading="lazy" onerror="this.outerHTML='<span class=ph>${esc(id)}</span>'">` : `<span class="ph">${esc(id)}</span>`}</div>`;
+  return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
+    ${m ? ring(p) : logoEl}
+    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `${m[0]}/${m[1]} master · base ${b[0]}/${b[1]}` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
+    ${m && sum.value ? `<span class="val num">${aud(sum.value)}</span>` : m ? logoEl : ''}</a>`;
+}
+
+/* ---------- all sets ---------- */
+async function viewSets(tok) {
+  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>
+    <input class="field" id="q" type="search" placeholder="Find a set, e.g. Surging Sparks" autocomplete="off" aria-label="Find a set">
     <div id="serieslist"><p class="loading">Loading sets…</p></div>`;
   const series = await getSeriesFull();
   if (tok !== routeToken) return;
@@ -218,20 +284,12 @@ async function viewHome(tok) {
     box.innerHTML = series.map((s, i) => {
       const sets = [...(s.sets || [])].reverse().filter(x => !q || normName(x.name).includes(q) || x.id.toLowerCase().includes(q));
       if (!sets.length) return '';
-      return `<details class="serie" ${i < 2 || q ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span class="small">${sets.length} sets</span></summary>
-        <div class="sets">${sets.map(x => setTile(x.id, x.name, x.logo, S.summaries[x.id], x.cardCount)).join('')}</div></details>`;
-    }).join('') || '<div class="empty">No sets match that.</div>';
+      return `<details class="serie" ${i < 2 || q ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span>${sets.length} ${sets.length === 1 ? 'set' : 'sets'}</span></summary>
+        <div class="setgrid">${sets.map(x => setRow(x.id, x.name, x.logo, S.summaries[x.id], x.cardCount)).join('')}</div></details>`;
+    }).join('') || '<div class="empty" style="margin-top:20px">No sets match that.</div>';
   };
   render('');
   $('#q').addEventListener('input', e => render(e.target.value));
-}
-function setTile(id, name, logo, sum, count) {
-  const m = sum?.master, b = sum?.base;
-  const p = m ? pct(m[0], m[1]) : 0;
-  const meta = m ? `<span class="num">Base ${b[0]}/${b[1]}</span><span class="num">Master ${p}%</span>${sum.value ? `<span class="num">${aud(sum.value)}</span>` : ''}` : `<span class="num">${count ? `${count.official} cards` : ''}</span><span>${esc(id)}</span>`;
-  return `<a class="set" href="#/set/${encodeURIComponent(id)}">
-    <div class="logo">${logo ? `<img src="${esc(logoUrl(logo))}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ph',textContent:'${esc(id)}'}))">` : `<span class="ph">${esc(id)}</span>`}</div>
-    <div><h3>${esc(name)}</h3><div class="meta">${meta}</div>${m ? `<div class="bar ${p >= 100 ? 'done' : ''}"><i style="width:${p}%"></i></div>` : ''}</div></a>`;
 }
 
 /* ---------- set view ---------- */
@@ -241,23 +299,27 @@ async function viewSet(id, tok) {
   const [set, fx] = await Promise.all([getSet(id), getFx()]);
   if (tok !== routeToken) return;
   const details = {};
-  // fill from cache first so the page is complete instantly on repeat visits
-  await Promise.all(set.cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; } }));
+  await Promise.all(set.cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
   if (tok !== routeToken) return;
   const stale = set.cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
+  const heroCard = S.summaries[set.id]?.top?.[0]?.image || set.cards.find(c => c.image && !isBase(c, set))?.image || set.cards.find(c => c.image)?.image;
+  const rel = set.releaseDate ? new Date(set.releaseDate + 'T00:00').toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }) : '';
+  const secret = (set.cardCount?.total ?? 0) - (set.cardCount?.official ?? 0);
 
   view.innerHTML = `
-    <div class="sethead"><div>
-      ${set.logo ? `<img class="logo" src="${esc(logoUrl(set.logo))}" alt="" onerror="this.remove()">` : ''}
-      <h1>${esc(set.name)}</h1>
-      <p class="sub">${esc(set.serie?.name || '')}${set.releaseDate ? ' · ' + esc(new Date(set.releaseDate + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })) : ''} · ${set.cardCount?.official ?? '?'} + ${(set.cardCount?.total ?? 0) - (set.cardCount?.official ?? 0)} secret</p>
-    </div></div>
+    <header class="shero">
+      <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
+      <a class="back" href="#/sets" aria-label="Back to sets">‹</a>
+      ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" onerror="this.remove()">` : ''}
+      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'}${secret > 0 ? ` + ${secret} secret` : ''}</p>
+      <h1 class="title">${esc(set.name)}</h1>
+    </header>
     <div class="meters" id="meters"></div>
-    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt"></span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
+    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading variants and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     <div class="tools">
       <button class="chip" data-f="all">All</button><button class="chip" data-f="missing">Missing</button><button class="chip" data-f="owned">Owned</button>
       <select class="chip" id="sort" aria-label="Sort"><option value="num">By number</option><option value="price">By price</option><option value="name">By name</option></select>
-      <button class="chip" id="more">More…</button>
+      <button class="chip" id="more">Set options</button>
     </div>
     <div class="grid" id="grid"></div>`;
 
@@ -265,15 +327,16 @@ async function viewSet(id, tok) {
   const draw = () => {
     model = computeSet(set, details, fx);
     const bp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
+    const missN = model.rows.filter(r => !r.ownedAll).length;
     $('#meters').innerHTML = `
-      <div class="meter"><div class="row"><b>${bp}%</b><span class="num">${model.baseOwned}/${model.baseTotal}</span></div><span>Base set</span><div class="bar ${bp >= 100 ? 'done' : ''}"><i style="width:${bp}%"></i></div></div>
-      <div class="meter"><div class="row"><b>${mp}%</b><span class="num">${model.mOwned}/${model.mTotal}</span></div><span>Master set${stale.length ? ' (loading variants)' : ''}</span><div class="bar ${mp >= 100 ? 'done' : ''}"><i style="width:${mp}%"></i></div></div>
-      <div class="meter"><div class="row"><b>${aud(model.value)}</b></div><span>Owned value · ${aud(model.missingValue)} to finish</span></div>`;
-    document.querySelectorAll('[data-f]').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === setUI.filter));
+      <div class="m"><b>${bp >= 100 ? '100%' : Math.floor(bp) + '%'}</b><span>Base set</span><span class="num">${model.baseOwned}/${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
+      <div class="m"><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span>Master set</span><span class="num">${model.mOwned}/${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
+      <div class="m"><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span>Owned value</span><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    document.querySelectorAll('[data-f]').forEach(b => { b.setAttribute('aria-pressed', b.dataset.f === setUI.filter); if (b.dataset.f === 'missing') b.textContent = missN ? `Missing ${missN}` : 'Missing'; });
     let rows = model.rows.filter(r => setUI.filter === 'all' || (setUI.filter === 'owned' ? r.ownedAny : !r.ownedAll));
     if (setUI.sort === 'price') rows = [...rows].sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
     if (setUI.sort === 'name') rows = [...rows].sort((a, b) => a.c.name.localeCompare(b.c.name));
-    $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r, set)).join('') : `<div class="empty" style="grid-column:1/-1">${setUI.filter === 'missing' ? 'Nothing missing. Master set complete.' : 'No cards here yet.'}</div>`;
+    $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${setUI.filter === 'missing' ? '★ Nothing missing. Master set complete.' : 'No cards here yet.'}</div>`;
     if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
   };
   draw();
@@ -285,8 +348,8 @@ async function viewSet(id, tok) {
   $('#sort').addEventListener('change', e => { setUI.sort = e.target.value; draw(); });
   $('#grid').addEventListener('click', e => {
     const pip = e.target.closest('.pip');
-    if (pip) { const { id: cid, v } = pip.dataset; setQty(cid, v, qty(cid, v) ? 0 : 1); draw(); return; }
-    const im = e.target.closest('.img'); if (im) openCard(im.dataset.id, set, details, fx, draw);
+    if (pip) { const { id: cid, v } = pip.dataset; setQty(cid, v, qty(cid, v) ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw(); return; }
+    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, set, details, fx, draw);
   });
 
   if (stale.length) {
@@ -295,19 +358,17 @@ async function viewSet(id, tok) {
       if (tok !== routeToken) return;
       $('#progtxt').textContent = `Loading variants and prices ${done}/${total}`;
       $('#progbar').style.width = pct(done, total) + '%';
-      if (Date.now() - last > 700 || done === total) { last = Date.now(); if (done === total) stale.length = 0; draw(); }
+      if (Date.now() - last > 800 || done === total) { last = Date.now(); if (done === total) stale.length = 0; draw(); }
     });
     if (tok === routeToken) { $('#prog').hidden = true; stale.length = 0; draw(); }
   }
 }
-function cardTile(r, set) {
+function cardTile(r) {
   const { c, vrows } = r;
   const cls = r.ownedAll ? 'full' : r.ownedAny ? 'some' : 'none';
-  return `<div class="card ${cls}">
-    <button class="img" data-id="${esc(c.id)}" aria-label="${esc(c.name)} details">${c.image ? `<img src="${esc(imgUrl(c.image))}" alt="" loading="lazy" decoding="async">` : `<span class="noimg">${esc(c.name)}</span>`}</button>
-    ${r.ownedAll ? '<span class="badge">✓</span>' : ''}
-    <div class="nm" title="${esc(c.name)}">${esc(c.name)}</div>
-    <div class="cap"><span class="n">#${esc(c.localId)}</span><span class="p">${r.best != null ? aud(r.best) : ''}</span></div>
+  return `<div class="tile ${cls}">
+    <button class="art ${r.ownedAny ? 'foil' : ''}" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button>
+    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span></div>
     <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" aria-pressed="${!!v.q}" title="${esc(v.label)}${v.pr ? ' · ' + aud(v.pr.aud) : ''}">${esc(VSHORT[v.key] || v.label.split(' ').map(w => w[0]).join('').slice(0, 3).toUpperCase())}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
   </div>`;
 }
@@ -322,34 +383,46 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
 async function openCard(cardId, set, details, fx, redraw) {
   let d = details?.[cardId];
-  if (!d) { openSheet('<p class="loading">Loading card…</p>'); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
+  if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
   fx = fx || await getFx();
   const setId = set?.id || d?.set?.id || cardId.replace(/-[^-]+$/, '');
   const brief = set?.cards.find(c => c.id === cardId) || d || { id: cardId, name: cardId };
   const render = () => {
     const vs = variantsFor(cardId, d, setId);
-    sheetBody.innerHTML = `<div class="cardsheet">
-      <div>${brief.image ? `<img class="big" src="${esc(imgUrl(brief.image, 'high'))}" alt="${esc(brief.name)}">` : ''}</div>
-      <div>
-        <h2 id="sheet-title" style="margin:0 40px 4px 0">${esc(brief.name)}</h2>
-        <p class="sub">${esc(d?.set?.name || set?.name || setId)} · #${esc(brief.localId || '')}${d?.rarity ? ' · ' + esc(d.rarity) : ''}</p>
-        ${vs.map(v => { const q = qty(cardId, v.key), pr = priceFor(cardId, v.key, d, fx), ok = cardId + '|' + v.key; return `
-          <div class="vrow">
-            <div><div class="vn">${esc(v.label)}${v.custom ? ' <span class="small">(custom)</span>' : ''}</div>
-              <div class="vp">${pr ? `${aud(pr.aud)} · ${esc(pr.src)}${pr.native != null ? ` (${pr.unit} ${pr.native.toFixed(2)})` : ''}` : 'No price data'}</div></div>
-            <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less">−</button><output class="num">${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more">+</button></div>
-            <div class="ov"><label>Manual price (AUD) <input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="auto"></label>
-              ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove variant</button>` : ''}</div>
-          </div>`; }).join('')}
-        <form class="form" id="addv"><label>Add a variant to this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add variant</button></form>
-        <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(String(d.pricing.tcgplayer.updated).slice(0, 10)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
-      </div></div>`;
+    const priced = vs.map(v => ({ v, pr: priceFor(cardId, v.key, d, fx) }));
+    priced.forEach(({ v, pr }) => pr && pr.src !== 'manual' && recordPrice(cardId + '|' + v.key, pr.aud));
+    const main = priced.find(x => qty(cardId, x.v.key) && x.pr) || priced.find(x => x.pr);
+    const hist = main ? S.ph[cardId + '|' + main.v.key] : null;
+    const cm = d?.pricing?.cardmarket;
+    sheetBody.innerHTML = `<div class="cs">
+      <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}</span></div>
+      <h2 id="sheet-title">${esc(brief.name)}</h2>
+      <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
+      ${main && ((hist && hist.length > 1) || (cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key))) ? `<div class="trend"><div class="row"><span>${esc(main.v.label)} price</span><span>${hist && hist.length > 1 ? `since ${esc(new Date(hist[0][0] + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}` : 'history starts today'}</span></div>
+        ${hist && hist.length > 1 ? sparkSVG(hist, 50) : ''}
+        ${cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key) ? `<div class="row" style="margin-top:6px"><span>Cardmarket 7-day avg ${aud((cm.avg7 || 0) / fx.EUR * fx.AUD)}</span><span>30-day ${aud((cm.avg30 || 0) / fx.EUR * fx.AUD)}</span></div>` : ''}</div>` : ''}
+      ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
+        <div class="vr ${q ? 'on' : ''}">
+          <div><div class="vn">${esc(v.label)}</div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
+          <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
+          <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">−</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">+</button></div>
+          <details ${S.priceOverride[ok] != null ? 'open' : ''}><summary>Set my own price</summary><div class="ovrow"><input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD">
+            ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this variant</button>` : ''}</div></details>
+        </div>`; }).join('')}
+      <form class="form" id="addv" style="margin-top:18px"><label>Add a variant to this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add variant</button></form>
+      <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(String(d.pricing.tcgplayer.updated).slice(0, 10)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
+    </div>`;
+    save();
+    const big = $('#bigcard'), stage = big.parentElement;
+    const tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
+    stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
+    stage.onpointerleave = () => { big.style.removeProperty('--ry'); big.style.removeProperty('--rx'); big.classList.add('live'); };
   };
   if (sheet.hidden) openSheet('', redraw); else onSheetClose = redraw || null;
   render();
   sheetBody.onclick = e => {
     const b = e.target.closest('[data-step]');
-    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); render(); }
+    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop; render(); sheet.querySelector('.sheet-panel').scrollTop = st; }
     const del = e.target.closest('[data-delv]');
     if (del) { S.cardCustom[cardId] = (S.cardCustom[cardId] || []).filter(c => c.key !== del.dataset.delv); setQty(cardId, del.dataset.delv, 0); save(); render(); }
   };
@@ -365,10 +438,10 @@ async function openCard(cardId, set, details, fx, redraw) {
 function setMenu(set, getModel, redraw) {
   const rarities = [...new Set(set.cards.map(c => getModel().rows.find(r => r.c.id === c.id)?.d?.rarity).filter(Boolean))];
   const rules = S.setRules[set.id] || [];
-  openSheet(`<h2 id="sheet-title" style="margin-top:0">Set options</h2>
+  openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 14px">Set options</h2>
     <div class="panel"><h2>Pattern variants</h2>
       <p class="small">Some sets have extra reverse holo patterns (for example Poké Ball and Master Ball). Add one here and it appears on every card of the rarities you pick.</p>
-      ${rules.length ? `<ul>${rules.map(r => `<li>${esc(r.label)} <span class="small">(${r.rarities?.length ? esc(r.rarities.join(', ')) : 'all cards'})</span> <button class="linkbtn" data-delrule="${esc(r.key)}">Remove</button></li>`).join('')}</ul>` : ''}
+      ${rules.length ? `<ul class="rules">${rules.map(r => `<li>${esc(r.label)} <span class="small">(${r.rarities?.length ? esc(r.rarities.join(', ')) : 'all cards'})</span> <button class="linkbtn" data-delrule="${esc(r.key)}">Remove</button></li>`).join('')}</ul>` : ''}
       <form class="form" id="rule"><label>Variant name<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
         <div><div class="small" style="margin-bottom:6px">Applies to rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
         <button class="btn pri">Add pattern variant</button></form></div>
@@ -397,20 +470,19 @@ function setMenu(set, getModel, redraw) {
 
 /* ---------- search ---------- */
 async function viewSearch(tok) {
-  view.innerHTML = `<h1>Search cards</h1><p class="sub">Find a card by name across every set.</p>
-    <form id="sf" style="margin:16px 0"><input class="field" id="sq" type="search" placeholder="e.g. Pikachu ex" autocomplete="off" aria-label="Card name"></form><div class="grid" id="sres"></div>`;
+  view.innerHTML = `<div class="hdr"><h1 class="title">Search</h1></div>
+    <form id="sf" style="margin:0 0 18px"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Pikachu ex" autocomplete="off" aria-label="Card name"></form><div class="grid" id="sres"></div>`;
   const run = async q => {
     if (q.length < 2) return;
     $('#sres').innerHTML = '<p class="loading" style="grid-column:1/-1">Searching…</p>';
     const res = await cached('search:' + q.toLowerCase(), `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
     if (tok !== routeToken) return;
     const list = (res || []).slice(-120).reverse();
-    $('#sres').innerHTML = list.length ? list.map(c => `<div class="card ${S.cards[c.id] ? 'some' : 'none'}"><button class="img" data-id="${esc(c.id)}">${c.image ? `<img src="${esc(imgUrl(c.image))}" alt="" loading="lazy">` : `<span class="noimg">${esc(c.name)}</span>`}</button><div class="nm">${esc(c.name)}</div><div class="cap"><span class="n">${esc(c.id)}</span></div></div>`).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
+    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art ${own ? 'foil' : ''}" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="small">${esc(c.id.replace(/-[^-]+$/, ''))}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
   };
   $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
   let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
-  $('#sres').addEventListener('click', e => { const b = e.target.closest('.img'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
-  $('#sq').focus();
+  $('#sres').addEventListener('click', e => { const b = e.target.closest('.art'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
 }
 
 /* ---------- CSV import (Collectr) ---------- */
@@ -507,7 +579,7 @@ async function viewSettings(tok) {
   const fx = await getFx();
   if (tok !== routeToken) return;
   const nCards = Object.keys(S.cards).length;
-  view.innerHTML = `<h1>Settings</h1><p class="sub">Imports, backups and pricing.</p>
+  view.innerHTML = `<div class="hdr"><h1 class="title">Settings</h1></div>
     <div class="panel"><h2>Import from Collectr</h2>
       <p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
       <div class="row"><label class="btn pri" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
@@ -555,7 +627,7 @@ async function viewSettings(tok) {
       const sets = [...new Map(res.matched.map(m => [m.set.id, m.set.name])).values()];
       box.innerHTML = `<p><b>${res.matched.length}</b> of ${rows.length} rows matched${sets.length ? ` across ${esc(sets.join(', '))}` : ''}.${res.skipped ? ` ${res.skipped} skipped (zero quantity, watchlist or not Pokémon).` : ''}</p>
         ${res.unmatched.length ? `<p class="note">${res.unmatched.length} ${res.unmatched.length === 1 ? 'row' : 'rows'} couldn't be matched. ${res.unmatched.length === 1 ? 'It' : 'They'}'ll be kept and retried later, so a brand new set can catch up.</p>
-          <div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Variant</th><th>Why</th></tr></thead><tbody>${res.unmatched.map(u => `<tr><td>${esc(u.setName)}</td><td>${esc(u.name)}</td><td class="num">${esc(u.num)}</td><td>${esc(u.vari)}</td><td>${esc(u.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+          <div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Variant</th><th>Why</th></tr></thead><tbody>${res.unmatched.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Variant">${esc(u.vari)}</td><td data-l="Why">${esc(u.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
         <div class="row" style="margin-top:12px"><button class="btn pri" id="doimp" ${res.matched.length || res.unmatched.length ? '' : 'disabled'}>Add to my collection</button>${nCards ? '<button class="btn" id="doreplace">Replace my collection</button>' : ''}<button class="btn ghost" id="cancelimp">Cancel</button></div>
         <p class="small">Add keeps what you already have and adds these quantities on top. Replace clears your current cards first.</p>`;
       const done = mode => { applyImport(res, mode); toast(`Imported ${res.matched.length} cards`); location.hash = sets.length === 1 ? '#/set/' + encodeURIComponent(res.matched[0].set.id) : '#/'; };
@@ -565,7 +637,7 @@ async function viewSettings(tok) {
     } catch (err) { box.innerHTML = `<p class="note">${esc(err.message || 'Import failed')}</p>`; }
   };
   $('#retry') && ($('#retry').onclick = async e => { e.target.disabled = true; const n = await retryPending().catch(() => 0); toast(n ? `Matched ${n} more rows` : 'Still no match. Try again in a few days.'); route(); });
-  $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Variant</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td>${esc(u.setName)}</td><td>${esc(u.name)}</td><td class="num">${esc(u.num)}</td><td>${esc(u.vari)}</td><td class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
+  $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Variant</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Variant">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
   $('#droppend') && ($('#droppend').onclick = e => { if (e.target.dataset.sure) { S.pending = []; save(); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to discard'; } });
   $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Cache cleared'); };
   $('#wipe').onclick = e => { if (e.target.dataset.sure) { S = blankStore(); save(); toast('Collection deleted'); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete everything'; } };
