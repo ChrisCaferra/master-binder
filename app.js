@@ -44,6 +44,8 @@ function setQty(cardId, v, n) {
   const c = S.cards[cardId] || (S.cards[cardId] = {});
   if (n) c[v] = n; else delete c[v];
   if (!Object.keys(c).length) delete S.cards[cardId];
+  // the home screen re-prices this card's set next time it opens (cards ticked off outside the set view, e.g. a Pokémon page)
+  { const sid = cardId.replace(/-[^-]+$/, ''), sm = S.summaries[sid]; if (sm) sm.vt = 0; valTried.delete(sid); }
   save();
 }
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
@@ -305,7 +307,7 @@ const topOf = m => m.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b
   .map(r => ({ id: r.c.id, name: r.c.name, image: r.c.image, aud: r.ownedBest }));
 function storeSummary(set, m, complete) {
   const top = topOf(m);
-  S.summaries[set.id] = { name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: m.value, complete, top, t: Date.now() };
+  S.summaries[set.id] = { name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: m.value, complete, top, t: Date.now(), vt: complete ? Date.now() : S.summaries[set.id]?.vt };
   if (complete) for (const r of m.rows) for (const v of r.vrows) if (v.q && v.pr && v.pr.src !== 'manual') recordPrice(r.c.id + '|' + v.key, v.pr.aud);
   save();
 }
@@ -715,6 +717,7 @@ async function viewBinder(tok) {
       ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Daily change shows from tomorrow' : 'Mark cards in a set to see your value'}</span>`}
       ${sparkSVG((S.history || []).slice(-60))}
       ${(() => { const ps = paidSummary(); if (!ps) return ''; const c = Math.abs(ps.pl) < 0.005 ? 'flat' : ps.pl > 0 ? 'up' : 'down'; return `<div class="plrow"><span>Paid ${aud(ps.paid)} for ${ps.n} ${ps.n === 1 ? 'card' : 'cards'}</span><span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(ps.pl))} (${Math.abs(ps.pct).toFixed(1)}%)</span></div>`; })()}
+      ${dueSets().some(id => !valTried.has(id)) ? `<p class="small" id="valnote" style="margin:6px 0 0">Working out values for ${dueSets().length} ${dueSets().length === 1 ? 'set' : 'sets'}…</p>` : ''}
       <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
     </section>
     ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
@@ -728,32 +731,52 @@ async function viewBinder(tok) {
   fillHomeExtras(fx, tok);
   if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
   view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
-  // sets saved before the redesign have no top cards yet: fill them from cached data, then redraw once
-  const missingTop = sums.filter(([, s]) => !s.top);
-  if (missingTop.length && !viewBinder.filling) {
+  // work out the value of every set you own cards in, even ones you haven't opened yet (and refresh prices once a day)
+  if (dueSets().some(id => !valTried.has(id)) && !viewBinder.filling) {
     viewBinder.filling = true;
-    await pool(missingTop, 3, async ([id]) => {
-      const set = await getSet(id); const det = {};
-      await Promise.all(set.cards.map(async c => { const hit = await idb.get('card:' + c.id); if (hit) det[c.id] = hit.v; }));
-      S.summaries[id].top = topOf(computeSet(set, det, fx)); save();
-    });
+    const changed = await refreshSetValues(fx, (done, total) => { if (tok === routeToken && $('#valnote')) $('#valnote').textContent = `Working out values: ${done} of ${total} sets`; }).catch(() => false);
     viewBinder.filling = false;
-    if (tok === routeToken) viewBinder(tok);
+    if (changed && tok === routeToken) viewBinder(tok);
   }
+}
+const ownedIds = () => Object.keys(S.cards).filter(id => Object.values(S.cards[id] || {}).some(q => q > 0));
+// sets with owned cards that have no saved value yet, or a value older than a day
+const dueSets = () => [...new Set(ownedIds().map(setOf))].filter(id => { const s = S.summaries[id]; return !s || !s.top || Date.now() - (s.vt || s.t || 0) > DAY; });
+const valTried = new Set(); // a set that fails (offline, missing from the database) is retried next app open, not in a loop
+async function refreshSetValues(fx, onProg) {
+  const due = dueSets().filter(id => !valTried.has(id)); if (!due.length) return false;
+  due.forEach(id => valTried.add(id));
+  const owned = ownedIds();
+  let n = 0, ok = 0;
+  await pool(due, 3, async id => {
+    const set = await getSet(id);
+    const mine = set.cards.filter(c => owned.includes(c.id)), det = {};
+    // only the cards you own need fetching to price them; other cards come from cache if the set was opened before
+    await Promise.all(set.cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) det[c.id] = hit.v; }));
+    await pool(mine, 6, async c => { const d = await getCard(c.id); if (d) det[c.id] = d; });
+    const m = computeSet(set, det, fx), old = S.summaries[id];
+    const full = set.cards.every(c => det[c.id]);
+    S.summaries[id] = { ...(old || {}), name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: full ? [m.mOwned, m.mTotal] : old?.master || null, value: m.value, top: topOf(m), t: old?.t || Date.now(), vt: Date.now() };
+    for (const r of m.rows) for (const v of r.vrows) if (v.q && v.pr && v.pr.src !== 'manual') recordPrice(r.c.id + '|' + v.key, v.pr.aud);
+    ok++;
+  }, () => onProg && onProg(++n, due.length));
+  if (ok) save();
+  return ok > 0;
 }
 function ring(p) {
   const deg = Math.min(100, p) * 3.6;
   return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(from 0deg,#ff6ec7,#7afcff ${deg * .6}deg,#ffe66e ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
 }
 function setRow(id, name, logo, sum, count) {
-  const m = sum?.master, b = sum?.base;
-  const p = m && m[1] ? pct(m[0], m[1]) : 0;
+  // a set priced in the background knows its base progress; master progress fills in once the set is opened
+  const b = sum?.base, m = sum?.master || (b ? null : undefined), has = !!(sum?.master || b);
+  const r = m || b, p = r && r[1] ? pct(r[0], r[1]) : 0;
   const src = setLogoSrc(id, logo);
   const logoEl = `<div class="logo">${src ? `<img src="${esc(src)}" alt="" loading="lazy" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}${setBadge(name, src)}</div>`;
   return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
-    ${m ? ring(p) : logoEl}
-    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
-    ${m && sum.value ? `<span class="val num">${aud(sum.value)}</span>` : m ? logoEl : ''}</a>`;
+    ${has ? ring(p) : logoEl}
+    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : has ? `Base ${b[0]}/${b[1]} · open for master` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
+    ${has && sum.value ? `<span class="val num">${aud(sum.value)}</span>` : has ? logoEl : ''}</a>`;
 }
 
 /* ---------- all sets ---------- */
