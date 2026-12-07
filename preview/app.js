@@ -104,6 +104,14 @@ async function pool(items, n, fn, onEach) {
 }
 const imgUrl = (base, q = 'low') => base ? `${base}/${q}.webp` : '';
 const logoUrl = base => base ? `${base}.webp` : '';
+// some sets have no logo in the card database, or only a PNG: try PNG, then fall back to a name badge
+function logoFail(img) { const png = img.dataset.png; if (png && !img.dataset.tried) { img.dataset.tried = 1; img.src = png; return; } const b = img.parentElement?.querySelector('.ph'); if (b) b.hidden = false; img.remove(); }
+function setBadge(name, logo) {
+  const words = String(name || '').replace(/[^\p{L}\p{N}& ]/gu, ' ').split(/\s+/).filter(w => w && !/^(and|the|of|&)$/i.test(w));
+  const num = words.find(w => /^\d{2,}$/.test(w));
+  const txt = num || (words.length > 1 ? words.slice(0, 3).map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('') : (words[0] || '?').slice(0, 4).toUpperCase());
+  return `<span class="ph" ${logo ? 'hidden' : ''}>${esc(txt)}</span>`;
+}
 
 /* ---------- variants and prices ---------- */
 function variantsFor(cardId, detail, setId) {
@@ -554,7 +562,7 @@ function ring(p) {
 function setRow(id, name, logo, sum, count) {
   const m = sum?.master, b = sum?.base;
   const p = m && m[1] ? pct(m[0], m[1]) : 0;
-  const logoEl = `<div class="logo">${logo ? `<img src="${esc(logoUrl(logo))}" alt="" loading="lazy" onerror="this.outerHTML='<span class=ph>${esc(id)}</span>'">` : `<span class="ph">${esc(id)}</span>`}</div>`;
+  const logoEl = `<div class="logo">${logo ? `<img src="${esc(logoUrl(logo))}" alt="" loading="lazy" data-png="${esc(logo)}.png" onerror="logoFail(this)">` : ''}${setBadge(name, logo)}</div>`;
   return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
     ${m ? ring(p) : logoEl}
     <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
@@ -630,7 +638,7 @@ async function viewSet(id, tok) {
       <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
       <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
       <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
-      ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" onerror="this.remove()">` : ''}
+      ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" data-png="${esc(set.logo)}.png" onerror="logoFail(this)">` : ''}
       <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
       <h1 class="title">${esc(set.name)}</h1>
     </header>

@@ -83,7 +83,8 @@ h1,h2,h3{margin:0}
 .ring.done{box-shadow:0 0 18px rgba(255,230,110,.45)}
 .setrow .logo{width:64px;height:40px;flex:none;display:grid;place-items:center}
 .setrow .logo img{max-width:64px;max-height:40px;object-fit:contain}
-.ph{font:700 10px var(--display);color:var(--dim);text-transform:uppercase}
+.ph{display:grid;place-items:center;min-width:52px;height:34px;padding:0 8px;border-radius:9px;font:800 13px var(--display);letter-spacing:-.01em;text-transform:uppercase;border:1.5px solid transparent;background:linear-gradient(#17181f,#17181f) padding-box,var(--foil) border-box;color:var(--ink)}
+.ph[hidden]{display:none}
 .setrow .tx{flex:1}
 .setrow h3{font-size:15.5px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .setrow p{margin:2px 0 0;color:var(--mute);font-size:13px}
