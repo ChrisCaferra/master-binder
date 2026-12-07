@@ -10,7 +10,7 @@ const TTL = { series: 3 * DAY, set: 3 * DAY, card: 1 * DAY, fx: 0.5 * DAY };
 const HIDE_SERIES = new Set(['tcgp']); // TCG Pocket is digital
 const BASE_VARIANTS = ['normal', 'holo', 'reverse', 'firstEdition', 'wPromo'];
 const VLABEL = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse holo', firstEdition: '1st edition', wPromo: 'W promo' };
-const VSHORT = { normal: 'N', holo: 'H', reverse: 'R', firstEdition: '1st', wPromo: 'W' };
+const VSHORT = { normal: 'N', holo: 'H', reverse: 'RH', firstEdition: '1st', wPromo: 'WP' };
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -272,7 +272,7 @@ async function viewBinder(tok) {
 }
 function ring(p) {
   const deg = Math.min(100, p) * 3.6;
-  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(from 0deg,#ff6ec7,#7afcff ${deg * .6}deg,#ffe66e ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
+  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(${p >= 100 ? '#ffe66e' : '#7afcff'} ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
 }
 function setRow(id, name, logo, sum, count) {
   const m = sum?.master, b = sum?.base;
@@ -323,8 +323,12 @@ const FILTERS = [
 ];
 const EMPTY = { all: 'No cards in this set yet.', none: "You've got at least one version of every card. Nice.", partial: 'No half-finished cards.', done: 'No cards complete yet. Tap a version under a card to mark it owned.' };
 // short, readable names for the version buttons under each card
+// collector shorthand for versions: N normal, H holo, RH reverse holo, custom ones by initials (Master Ball reverse = MBR)
 function vShort(v) {
-  return { normal: 'Norm', holo: 'Holo', reverse: 'Rev', firstEdition: '1st', wPromo: 'Promo' }[v.key] || vName(v).replace('…', '').slice(0, 4);
+  if (VSHORT[v.key]) return VSHORT[v.key];
+  const words = String(v.label || '').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => w && !/^holo(foil)?$/i.test(w));
+  const ini = words.map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('');
+  return ini.length > 4 ? ini.slice(0, 4) : ini || '?';
 }
 function vName(v) {
   const base = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse', firstEdition: '1st Ed', wPromo: 'W Promo' }[v.key];
@@ -354,7 +358,7 @@ async function viewSet(id, tok) {
       <h1 class="title">${esc(set.name)}</h1>
     </header>
     <div class="meters" id="meters"></div>
-    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>How it works</b><br>Each card shows its versions underneath. Tap one to mark it owned, tap again to unmark. Tap the card itself for prices and more.<br><span class="small"><b>Base set</b> means one of every numbered card. <b>Master set</b> means every version, including reverse holos and secret rares.</span></div><button class="btn" id="hintok">Got it</button></div>`}
+    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>How it works</b><br>Each card shows its versions underneath: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap one to mark it owned, tap again to unmark. Tap the card itself for prices and more.<br><span class="small"><b>Base set</b> means one of every numbered card. <b>Master set</b> means every version, including reverse holos and secret rares.</span></div><button class="btn" id="hintok">Got it</button></div>`}
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     <div class="tools" id="tools">
       <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card by name or number" autocomplete="off" aria-label="Find a card in this set"></div>
@@ -427,10 +431,10 @@ function cardTile(r) {
   const have = vrows.filter(v => v.q).length;
   const badge = r.ownedAll ? '<span class="st done" title="Every version owned">✓ All</span>' : r.ownedAny ? `<span class="st" title="${have} of ${vrows.length} versions owned">${have}/${vrows.length}</span>` : '';
   return `<div class="tile ${cls}">
-    <button class="art ${r.ownedAny ? 'foil' : ''}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
+    <button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
     <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
     <div class="dots" aria-hidden="true">${vrows.map(v => `<i class="${v.q ? 'on' : ''}"></i>`).join('')}</div>
-    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(v.label)}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}"><span class="lf">${v.q ? '✓ ' : ''}${esc(vName(v))}${v.q > 1 ? ' ×' + v.q : ''}</span><span class="ls">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</span></button>`).join('')}</div>
+    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
   </div>`;
 }
 
@@ -464,7 +468,7 @@ async function openCard(cardId, set, details, fx, redraw) {
         ${cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key) ? `<div class="row" style="margin-top:6px"><span>Cardmarket 7-day avg ${aud((cm.avg7 || 0) / fx.EUR * fx.AUD)}</span><span>30-day ${aud((cm.avg30 || 0) / fx.EUR * fx.AUD)}</span></div>` : ''}</div>` : ''}
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
         <div class="vr ${q ? 'on' : ''}">
-          <div><div class="vn">${esc(v.label)}</div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
+          <div><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
           <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
           <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">−</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">+</button></div>
           <details ${S.priceOverride[ok] != null ? 'open' : ''}><summary>Set my own price</summary><div class="ovrow"><input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD">
@@ -546,7 +550,7 @@ async function viewSearch(tok) {
     const res = await cached('search:' + q.toLowerCase(), `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
     if (tok !== routeToken) return;
     const list = (res || []).slice(-120).reverse();
-    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art ${own ? 'foil' : ''}" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="small">${esc(c.id.replace(/-[^-]+$/, ''))}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
+    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="small">${esc(c.id.replace(/-[^-]+$/, ''))}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
   };
   $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
   let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
