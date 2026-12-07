@@ -217,7 +217,8 @@ const fmtDay = (s, long) => new Date(s + 'T00:00').toLocaleDateString('en-AU', l
 function drawPriceChart(box, cardId, priced, d, fx, pc) {
   if (!box) return;
   const cur = priced.find(x => x.v.key === pc.v) || priced[0];
-  const all = (S.ph[cardId + '|' + pc.v] || []).filter(p => p[1] != null);
+  const series = k => MKT[k] ? mergeSeries(S.ph[k], MKT[k].filter(r => !(S.ph[k] || []).some(p => p[0] === r.day)), 400) : (S.ph[k] || []);
+  const all = series(cardId + '|' + pc.v).filter(p => p[1] != null);
   const days = RANGES.find(r => r[0] === pc.range)[1];
   const cut = new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
   let pts = all.filter(p => p[0] >= cut);
@@ -225,7 +226,7 @@ function drawPriceChart(box, cardId, priced, d, fx, pc) {
   const now = cur?.pr?.aud ?? (all.length ? all[all.length - 1][1] : null);
   const cm = d?.pricing?.cardmarket, eurAud = v => v / fx.EUR * fx.AUD;
   const cmRow = cm && ['normal', 'holo', 'reverse'].includes(pc.v) ? (pc.v === 'reverse' ? [cm['avg7-holo'], cm['avg30-holo']] : [cm.avg7, cm.avg30]) : null;
-  const tabs = priced.filter(x => x.pr || (S.ph[cardId + '|' + x.v.key] || []).length);
+  const tabs = priced.filter(x => x.pr || series(cardId + '|' + x.v.key).length);
   const delta = pts.length >= 2 ? { abs: pts[pts.length - 1][1] - pts[0][1], from: pts[0][0] } : null;
   if (delta) delta.pct = pts[0][1] ? delta.abs / pts[0][1] * 100 : 0;
   const dCls = !delta || Math.abs(delta.abs) < 0.005 ? 'flat' : delta.abs > 0 ? 'up' : 'down';
@@ -1031,6 +1032,12 @@ async function openCard(cardId, set, details, fx, redraw) {
   if (sheet.hidden) openSheet('', redraw); else onSheetClose = redraw || null;
   render();
   const openedFor = cardId; openCard.current = cardId;
+  marketHistory(cardId, brief.localId || d?.localId).then(byV => {
+    if (!byV || !Object.keys(byV).length) return;
+    // kept in memory only: the market series is shared data, so it doesn't bloat the saved collection
+    for (const [v, list] of Object.entries(byV)) MKT[cardId + '|' + v] = list;
+    if (!sheet.hidden && openCard.current === openedFor) render();
+  });
   cloud.priceHistory(cardId).then(rows => {
     if (!rows?.length) return;
     const byV = {}; for (const r of rows) (byV[r.variant] ||= []).push(r);
@@ -1584,6 +1591,23 @@ const cloud = (() => {
   };
   return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, shares, onPanel: f => { panelHook = f; } };
 })();
+// market history for any card, from the daily job (public, no sign-in needed). Cached for six hours.
+const MKT = {}; // card|variant -> [{day, aud}] from the market history
+const VFROM = { n: 'normal', h: 'holo', r: 'reverse', f: 'firstEdition', w: 'wPromo' };
+async function marketHistory(cardId, localId) {
+  const cfg = window.MB_CONFIG; if (!cfg?.supabaseUrl || !cfg?.supabaseAnonKey) return null;
+  const sid = localId && cardId.endsWith('-' + localId) ? cardId.slice(0, -(localId.length + 1)) : setOf(cardId);
+  const num = localId || cardId.slice(sid.length + 1), key = 'mkt:' + cardId;
+  const hit = mem.get(key) || await idb.get(key);
+  if (hit && Date.now() - hit.t < 6 * 36e5) return hit.v;
+  try {
+    const r = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/card_history`, { method: 'POST', headers: { apikey: cfg.supabaseAnonKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_set: sid, p_card: num }) });
+    if (!r.ok) throw new Error(r.status);
+    const rows = await r.json(), byV = {};
+    for (const { day, p } of rows || []) for (const [c, cents] of Object.entries(p || {})) if (VFROM[c]) (byV[VFROM[c]] ||= []).push({ day, aud: cents / 100 });
+    const rec = { t: Date.now(), v: byV }; mem.set(key, rec); idb.set(key, rec); return byV;
+  } catch { return hit?.v || null; }
+}
 // merge daily cloud points into a local [day, value] series
 function mergeSeries(local, rows, max) {
   const m = new Map((local || []).map(p => [p[0], p[1]]));

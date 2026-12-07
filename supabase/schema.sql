@@ -75,3 +75,24 @@ create or replace function public.get_share(share_id text) returns json
 $$;
 revoke all on function public.get_share(text) from public;
 grant execute on function public.get_share(text) to anon, authenticated;
+
+-- 6. Market prices for every card, every day, kept for 12 months. Written by the GitHub Action.
+--    One row per set per day; data maps card number to its prices in AUD cents, e.g. {"58": {"n": 512, "r": 890}}
+--    (n normal, h holo, r reverse holo, f 1st edition, w W promo). Packing a set into one row keeps a year to ~100 MB.
+create table if not exists public.market_prices (
+  set_id text not null,
+  day    date not null,
+  data   jsonb not null,
+  primary key (set_id, day)
+);
+alter table public.market_prices enable row level security;
+drop policy if exists "market prices: anyone can read" on public.market_prices;
+create policy "market prices: anyone can read" on public.market_prices for select to anon, authenticated using (true);
+grant select on public.market_prices to anon, authenticated;
+grant select, insert, update, delete on public.market_prices to service_role;
+-- One card's daily prices, so the app doesn't download a whole set's year to draw one chart.
+create or replace function public.card_history(p_set text, p_card text)
+  returns table (day date, p jsonb) language sql stable set search_path = public as $$
+  select day, data -> p_card from public.market_prices where set_id = p_set and data ? p_card order by day;
+$$;
+grant execute on function public.card_history(text, text) to anon, authenticated;
