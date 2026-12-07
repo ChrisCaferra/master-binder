@@ -1,5 +1,5 @@
 // Master Binder service worker: app shell offline, card images cached as you browse.
-const SHELL = 'mb-shell-v8', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
+const SHELL = 'mb-shell-v9', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
 const FILES = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![SHELL, IMG, FONT].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -9,7 +9,8 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   if (u.origin === location.origin) {
     // network first for the shell so updates land, cache when offline
-    e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(SHELL).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
+    // skip the browser's HTTP cache (GitHub Pages caches files for 10 minutes) so updates show on the next open
+    e.respondWith(fetch(u.href, { cache: 'no-cache' }).then(r => { const cp = r.clone(); caches.open(SHELL).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
   } else if (u.hostname === 'assets.tcgdex.net') {
     e.respondWith(caches.open(IMG).then(async c => { const hit = await c.match(e.request); if (hit) return hit; const r = await fetch(e.request); if (r.ok || r.type === 'opaque') { c.put(e.request, r.clone()); trim(IMG, 4000); } return r; }));
   } else if (u.hostname.endsWith('fonts.googleapis.com') || u.hostname.endsWith('fonts.gstatic.com')) {

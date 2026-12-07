@@ -24,10 +24,10 @@ const slug = s => normName(s).replace(/ /g, '-');
 
 /* ---------- toast ---------- */
 let toastT;
-function toast(msg, undo) {
+function toast(msg, undo, label = 'Undo', ms) {
   const t = $('#toast'); t.textContent = msg;
-  if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.className = 'undo'; b.onclick = () => { undo(); t.classList.remove('show'); }; t.append(b); }
-  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), undo ? 4500 : 2600);
+  if (undo) { const b = document.createElement('button'); b.textContent = label; b.className = 'undo'; b.onclick = () => { undo(); t.classList.remove('show'); }; t.append(b); }
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms || (undo ? 4500 : 2600));
 }
 
 /* ---------- collection store (localStorage) ---------- */
@@ -903,5 +903,13 @@ if (cloud.enabled) {
 }
 // quietly retry unmatched imports once a day
 if (S.pending.length && Date.now() - (S.lastRetry || 0) > DAY) { S.lastRetry = Date.now(); save(); retryPending().then(n => n && toast(`${n} imported cards matched now`)).catch(() => {}); }
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // check for a new version on every open, and offer a refresh when it lands
+  const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) toast('New version ready', () => location.reload(), 'Refresh', 15000); });
+}
 }
