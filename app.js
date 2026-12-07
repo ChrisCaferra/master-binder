@@ -411,7 +411,7 @@ function sharesPanelHTML() {
 }
 
 /* ---------- binder page view: the set laid out in pockets, in order ---------- */
-const POCKETS = { 4: [2, 2], 9: [3, 3], 12: [3, 4] };
+const POCKETS = { 4: [2, 2], 9: [3, 3], 12: [4, 3] };
 const binderUI = (() => { try { return Object.assign({ size: 9, mode: 'master' }, JSON.parse(localStorage.getItem('mb-binder') || '{}')); } catch { return { size: 9, mode: 'master' }; } })();
 async function viewSetBinder(id, tok) {
   view.innerHTML = '<p class="loading">Opening binder…</p>';
