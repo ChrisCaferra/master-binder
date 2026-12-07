@@ -115,7 +115,7 @@ h1,h2,h3{margin:0}
 .m span{font-size:12px;color:var(--mute);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .m .lbl{color:var(--ink);font-weight:600;font-size:12.5px;margin-bottom:2px}
 .bar{height:5px;border-radius:5px;background:#22232c;margin-top:8px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--cyan);border-radius:5px;transition:width .5s}
+.bar i{display:block;height:100%;background:var(--foil);border-radius:5px;transition:width .5s}
 /* loading pill floats over the page so nothing shifts when it goes away */
 .progress{position:fixed;z-index:40;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);display:flex;gap:10px;align-items:center;
   font-size:12.5px;font-weight:600;color:var(--ink);background:rgba(20,21,29,.92);backdrop-filter:blur(12px);border:1px solid var(--edge);border-radius:99px;padding:8px 14px;width:max-content;max-width:92vw;box-shadow:0 8px 24px rgba(0,0,0,.4)}
@@ -160,9 +160,11 @@ select.chip option{background:#12131a}
 .tile .meta{display:flex;justify-content:space-between;gap:6px;margin-top:8px;font-size:14px;line-height:1.25}
 .tile .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .pr{font-weight:700;white-space:nowrap;color:#d9dae4;font-variant-numeric:tabular-nums}
-.pips{display:grid;grid-template-columns:repeat(auto-fit,minmax(44px,1fr));gap:6px;margin-top:8px}
-.pip{min-width:0;min-height:44px;overflow:hidden;text-overflow:ellipsis;border-radius:10px;border:1.5px solid #34353f;background:transparent;color:#9fa0ad;font:600 13px "Inter";letter-spacing:.02em;cursor:pointer;padding:0 6px;white-space:nowrap}
-.pip.on{background:rgba(122,252,255,.08);color:var(--cyan);border-color:var(--cyan);font-weight:700}
+.pips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+/* every version button is the same small size; the invisible ::after keeps a finger-sized tap area */
+.pip{position:relative;flex:none;width:36px;height:30px;padding:0;overflow:visible;border-radius:8px;border:1.5px solid #34353f;background:transparent;color:#9fa0ad;font:700 11.5px "Inter";letter-spacing:.01em;cursor:pointer;white-space:nowrap}
+.pip::after{content:"";position:absolute;inset:-7px -3px}
+.pip.on{border:1.5px solid transparent;background:linear-gradient(#0b0c11,#0b0c11) padding-box,var(--foil) border-box;color:#fff}
 .pip.cus{border-style:dashed}
 /* layout switcher: 2, 3, 4 per row or list */
 .viewseg{display:flex;flex:none;background:var(--glass2);border-radius:99px;padding:2px}
@@ -180,8 +182,8 @@ select.chip option{background:#12131a}
 .v3 .tile .no,.v3 .tile .st{font-size:10px;top:4px;padding:2px 5px;border-radius:5px}.v3 .tile .no{left:4px}.v3 .tile .st{right:4px}
 .v4 .tile .no,.v4 .tile .st{font-size:9px;top:3px;padding:2px 4px;border-radius:4px}.v4 .tile .no{left:3px}.v4 .tile .st{right:3px}
 .v3 .tile .art,.v4 .tile .art,.v3 .tile.none .art::before,.v4 .tile.none .art::before{border-radius:5px}
-.v3 .pips{gap:4px;margin-top:6px}
-.v3 .pip{font-size:12px;padding:0 2px;border-radius:8px}
+.v3 .pips{gap:3px;margin-top:6px}
+.v3 .pip{width:34px}
 .v4 .pips{display:none}
 .v4 .tile .dots{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
 .dots i{width:7px;height:7px;border-radius:50%;border:1.5px solid #4a4b57}
@@ -194,8 +196,7 @@ select.chip option{background:#12131a}
 .vlist .tile .meta{margin-top:2px;flex-wrap:wrap;row-gap:0}
 .vlist .tile .nm{flex:1 1 0}
 .vlist .tile .ln{display:block;flex-basis:100%;font-size:12px;color:var(--mute)}
-.vlist .pips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.vlist .pip{flex:0 0 56px}
+.vlist .pips{margin-top:6px}
 .empty{padding:40px 16px;text-align:center;color:var(--mute);border:1px dashed var(--edge);border-radius:var(--r)}
 
 /* sheet */
@@ -211,7 +212,7 @@ select.chip option{background:#12131a}
 .stage .art{width:min(60vw,240px);border-radius:12px;transform:rotateY(var(--ry,-7deg)) rotateX(var(--rx,4deg));transition:transform .2s;box-shadow:0 30px 60px rgba(122,252,255,.12),0 14px 34px rgba(0,0,0,.7);touch-action:pan-y}
 .cs h2{font:700 23px/1.15 var(--display);letter-spacing:-.02em;margin-top:18px}
 .vr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:12px 14px;margin-top:10px;border-radius:16px;background:var(--glass);border:1px solid var(--edge)}
-.vr.on{border-color:rgba(122,252,255,.45)}
+.vr.on{border:1px solid transparent;background:linear-gradient(#15161d,#15161d) padding-box,var(--foil) border-box}
 .vr .vn{font-weight:600;font-size:15px}
 .vr .vfull{font-weight:500;font-size:12.5px;color:var(--mute);margin-left:4px}
 .vr .vs{font-size:12.5px;color:var(--mute)}
@@ -233,7 +234,7 @@ select.chip option{background:#12131a}
 .panel p{margin:4px 0 12px;color:#c5c6d2}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .btn{min-height:44px;padding:10px 18px;border-radius:99px;border:1px solid var(--edge);background:var(--glass2);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font-size:14px}
-.btn.pri{background:transparent;border:1.5px solid var(--cyan);color:var(--cyan);font-weight:700}
+.btn.pri{border:1.5px solid transparent;background:linear-gradient(#14151c,#14151c) padding-box,var(--foil) border-box;color:var(--ink);font-weight:700}
 .btn.ghost{background:transparent}
 .btn:disabled{opacity:.5;cursor:default}
 .form{display:grid;gap:12px;margin-top:8px}
