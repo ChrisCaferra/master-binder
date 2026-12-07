@@ -1,6 +1,6 @@
 // Master Binder service worker: app shell offline, card images cached as you browse.
-const SHELL = 'mb-shell-v6', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
+const SHELL = 'mb-shell-v7', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
+const FILES = ['./', 'index.html', 'style.css', 'config.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![SHELL, IMG, FONT].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 async function trim(name, max) { const c = await caches.open(name); const ks = await c.keys(); for (let i = 0; i < ks.length - max; i++) await c.delete(ks[i]); }

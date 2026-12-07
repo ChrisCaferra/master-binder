@@ -1,0 +1,24 @@
+name: Daily prices
+
+on:
+  schedule:
+    - cron: '0 19 * * *'   # 5am Brisbane time
+  workflow_dispatch: {}      # run it by hand from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch and save today's prices
+        run: node scripts/daily-prices.mjs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

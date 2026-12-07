@@ -37,7 +37,7 @@ let S = blankStore();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
 S.settings = Object.assign(blankStore().settings, S.settings || {});
 let saveT;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage is full or blocked'); } }, 150); }
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage is full or blocked'); } cloud.changed(); }, 150); }
 function qty(cardId, v) { return S.cards[cardId]?.[v] || 0; }
 function setQty(cardId, v, n) {
   n = Math.max(0, Math.min(999, n | 0));
@@ -205,6 +205,12 @@ function storeSummary(set, m, complete) {
 /* ---------- routing ---------- */
 let routeToken = 0;
 function route() {
+  // returning from an email sign-in link (fresh load or same tab)
+  if (cloud.enabled && /access_token=|error_description=/.test(location.hash)) {
+    const res = cloud.takeRedirect();
+    if (res?.error) toast('Sign-in failed: ' + res.error);
+    if (res?.ok) cloud.pull().then(() => toast('Signed in. Your collection is backed up.'));
+  }
   const h = location.hash.replace(/^#\/?/, '');
   const [p, a] = h.split('/');
   const tab = p === 'set' ? 'sets' : (p || 'home');
@@ -249,6 +255,7 @@ async function viewBinder(tok) {
     ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
       ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
     <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
+  if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
   view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
   // sets saved before the redesign have no top cards yet: fill them from cached data, then redraw once
   const missingTop = sums.filter(([, s]) => !s.top);
@@ -428,7 +435,7 @@ async function openCard(cardId, set, details, fx, redraw) {
     const hist = main ? S.ph[cardId + '|' + main.v.key] : null;
     const cm = d?.pricing?.cardmarket;
     sheetBody.innerHTML = `<div class="cs">
-      <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}</span></div>
+      <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
       <h2 id="sheet-title">${esc(brief.name)}</h2>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
       ${main && ((hist && hist.length > 1) || (cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key))) ? `<div class="trend"><div class="row"><span>${esc(main.v.label)} price</span><span>${hist && hist.length > 1 ? `since ${esc(new Date(hist[0][0] + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}` : 'history starts today'}</span></div>
@@ -453,6 +460,13 @@ async function openCard(cardId, set, details, fx, redraw) {
   };
   if (sheet.hidden) openSheet('', redraw); else onSheetClose = redraw || null;
   render();
+  const openedFor = cardId; openCard.current = cardId;
+  cloud.priceHistory(cardId).then(rows => {
+    if (!rows?.length) return;
+    const byV = {}; for (const r of rows) (byV[r.variant] ||= []).push(r);
+    for (const [v, list] of Object.entries(byV)) S.ph[cardId + '|' + v] = mergeSeries(S.ph[cardId + '|' + v], list, 365);
+    if (!sheet.hidden && openCard.current === openedFor) render();
+  });
   sheetBody.onclick = e => {
     const b = e.target.closest('[data-step]');
     if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop; render(); sheet.querySelector('.sheet-panel').scrollTop = st; }
@@ -620,8 +634,9 @@ async function viewSettings(tok) {
       ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
         <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
     </div>
-    <div class="panel"><h2>Backup</h2>
-      <p>Your collection is saved in this browser only (${nCards} cards). Back it up now and then, and use the same file to move to another device.</p>
+    <div class="panel" id="cloudbox"></div>
+    <div class="panel"><h2>Backup file</h2>
+      <p>${cloud.status().signedIn ? 'A file copy of your collection' : `Without cloud backup your collection (${nCards} cards) lives in this browser only. Download a copy now and then`}, to keep or to move to another device.</p>
       <div class="row"><button class="btn pri" id="exp">Download backup</button><button class="btn" id="copyexp">Copy backup</button><label class="btn" for="impfile">Restore backup</label><input type="file" id="impfile" accept=".json,application/json" hidden></div>
       <textarea class="out" id="expout" hidden readonly></textarea>
     </div>
@@ -637,6 +652,25 @@ async function viewSettings(tok) {
   $('#src').value = S.settings.source;
   $('#src').onchange = e => { S.settings.source = e.target.value; save(); toast('Price source saved'); };
   $('#fxo').onchange = e => { const v = parseFloat(e.target.value); S.settings.fxOverride = v > 0 ? v : null; save(); toast(v > 0 ? 'Manual rate saved' : 'Using live rate'); };
+  const renderCloud = () => {
+    const box = $('#cloudbox'); if (!box) return;
+    const st = cloud.status();
+    if (!st.enabled) { box.innerHTML = `<h2>Cloud backup</h2><p class="small">Not set up yet. Once it is, sign in here to back up and sync your collection.</p>`; return; }
+    if (!st.signedIn) {
+      box.innerHTML = `<h2>Cloud backup</h2><p>Sign in to back up your collection and sync it across devices. We'll email you a sign-in link, so there's no password.</p>
+        <form class="form" id="cloudform"><label>Email<input type="email" name="email" required autocomplete="email" inputmode="email" placeholder="you@example.com"></label><button class="btn pri">Email me a sign-in link</button></form><p class="small" id="cloudmsg"></p>`;
+      $('#cloudform').onsubmit = async e => { e.preventDefault(); const b = e.target.querySelector('button'), m = $('#cloudmsg'); b.disabled = true; try { await cloud.sendLink(new FormData(e.target).get('email').trim()); m.textContent = 'Check your email and tap the link on this device. It opens the app signed in.'; } catch (err) { m.textContent = err.message; b.disabled = false; } };
+      return;
+    }
+    const when = st.at ? new Date(st.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not yet';
+    box.innerHTML = `<h2>Cloud backup</h2><p>${st.state === 'syncing' ? 'Syncing…' : st.state === 'error' ? `<span style="color:var(--down)">Last sync failed: ${esc(st.lastErr)}</span>` : `On. Last synced ${esc(when)}.`}</p>
+      <p class="small">Signed in${st.email ? ' as ' + esc(st.email) : ''}. Changes sync a few seconds after you make them.</p>
+      <div class="row"><button class="btn" id="syncnow">Sync now</button><button class="btn ghost" id="signout">Sign out</button></div>`;
+    $('#syncnow').onclick = () => cloud.pull();
+    $('#signout').onclick = e => { if (e.target.dataset.sure) { cloud.signOut(); renderCloud(); toast('Signed out. Your collection stays on this phone.'); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to sign out'; } };
+  };
+  renderCloud(); cloud.onPanel(renderCloud);
+  if (cloud.status().signedIn && !cloud.status().email) cloud.user().then(renderCloud);
   const backup = () => JSON.stringify({ app: 'master-binder', exported: new Date().toISOString(), ...S, summaries: undefined }, null, 1);
   $('#exp').onclick = () => {
     const d = new Date(), name = `master-binder-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
@@ -676,6 +710,153 @@ async function viewSettings(tok) {
   $('#wipe').onclick = e => { if (e.target.dataset.sure) { S = blankStore(); save(); toast('Collection deleted'); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete everything'; } };
 }
 
+/* ---------- cloud sync (Supabase, optional: off until config.js has a URL and key) ---------- */
+const cloud = (() => {
+  const CFG = window.MB_CONFIG || {};
+  const url = String(CFG.supabaseUrl || '').replace(/\/$/, ''), key = String(CFG.supabaseAnonKey || '');
+  const enabled = !!(url && key);
+  const SK = 'mb.session.v1', SY = 'mb.sync.v1';
+  const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  let sess = read(SK), sync = read(SY) || {}, state = 'idle', lastErr = '', pushT, busy = false;
+  const setSess = s => { sess = s; write(SK, s); };
+  const setSync = s => { sync = { ...sync, ...s }; write(SY, sync); };
+
+  // only the parts that matter decide whether two copies differ; caches and history don't
+  const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
+  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {} }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
+  const snapshot = () => { const { summaries, ...rest } = S; return rest; };
+  const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length;
+
+  function takeRedirect() {
+    const h = location.hash;
+    if (!/access_token=|error_description=/.test(h)) return null;
+    const p = new URLSearchParams(h.replace(/^#\/?/, ''));
+    history.replaceState(null, '', location.pathname + location.search + '#/settings');
+    if (p.get('error_description')) return { error: p.get('error_description').replace(/\+/g, ' ') };
+    setSess({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_at: Date.now() + (+p.get('expires_in') || 3600) * 1000 });
+    return { ok: true };
+  }
+  async function token() {
+    if (!sess) return null;
+    if (Date.now() < sess.expires_at - 60e3) return sess.access_token;
+    const r = await fetch(`${url}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sess.refresh_token }) });
+    if (!r.ok) { if (r.status >= 400 && r.status < 500) setSess(null); return null; }
+    const j = await r.json();
+    setSess({ ...sess, access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + j.expires_in * 1000 });
+    return sess.access_token;
+  }
+  async function user() {
+    if (sess?.user) return sess.user;
+    const t = await token(); if (!t) return null;
+    const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey: key, Authorization: 'Bearer ' + t } });
+    if (!r.ok) return null;
+    const u = await r.json(); setSess({ ...sess, user: { id: u.id, email: u.email } }); return sess.user;
+  }
+  async function rest(path, opts = {}) {
+    const t = await token(); if (!t) throw new Error('Signed out');
+    const r = await fetch(`${url}/rest/v1/${path}`, { ...opts, headers: { apikey: key, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    if (!r.ok) throw new Error(`Cloud error ${r.status}`);
+    const txt = await r.text(); return txt ? JSON.parse(txt) : null;
+  }
+  async function sendLink(email) {
+    const r = await fetch(`${url}/auth/v1/otp?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, create_user: true }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.msg || j.error_description || j.message || 'Could not send the sign-in link'); }
+  }
+  function signOut() { setSess(null); setSync({ hash: null, at: null }); state = 'idle'; }
+
+  async function push() {
+    const u = await user(); if (!u) return;
+    const data = snapshot(), h = hash(data);
+    await rest('collections?on_conflict=user_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: u.id, data, updated_at: new Date().toISOString() }) });
+    setSync({ hash: h, at: Date.now() });
+  }
+  function adopt(data) {
+    const keep = S.summaries;
+    S = Object.assign(blankStore(), data); S.summaries = keep || {}; S.settings = Object.assign(blankStore().settings, S.settings || {});
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {}
+    setSync({ hash: hash(S), at: Date.now() });
+  }
+  function combine(a, b) {
+    const out = Object.assign(blankStore(), b, a);
+    out.cards = {};
+    for (const src of [a.cards || {}, b.cards || {}]) for (const [id, vs] of Object.entries(src)) for (const [v, q] of Object.entries(vs)) { const c = out.cards[id] ||= {}; c[v] = Math.max(c[v] || 0, q); }
+    out.cardCustom = { ...(b.cardCustom || {}) };
+    for (const [id, list] of Object.entries(a.cardCustom || {})) { const l = out.cardCustom[id] ||= []; for (const x of list) l.some(y => y.key === x.key) || l.push(x); }
+    out.setRules = { ...(b.setRules || {}) };
+    for (const [id, list] of Object.entries(a.setRules || {})) { const l = out.setRules[id] ||= []; for (const x of list) l.some(y => y.key === x.key) || l.push(x); }
+    out.priceOverride = { ...(b.priceOverride || {}), ...(a.priceOverride || {}) };
+    out.names = { ...(b.names || {}), ...(a.names || {}) };
+    const pk = u => [u.setName, u.num, u.name, u.vari].join('|'), seen = new Set();
+    out.pending = [...(a.pending || []), ...(b.pending || [])].filter(u => !seen.has(pk(u)) && seen.add(pk(u)));
+    return out;
+  }
+  // decide which copy wins; asks only when both sides changed
+  async function pull({ quiet = false } = {}) {
+    if (!enabled || busy || !(await user())) return;
+    busy = true; state = 'syncing';
+    try {
+      const u = await user();
+      const rows = await rest(`collections?select=data,updated_at&user_id=eq.${u.id}`);
+      const local = snapshot(), lh = hash(local);
+      if (!rows?.length) { await push(); state = 'ok'; return; }
+      const cloudData = rows[0].data || {}, ch = hash(cloudData);
+      if (ch === lh) setSync({ hash: lh, at: Date.now() });
+      else if (sync.hash === lh || isEmpty(local)) { adopt(cloudData); toast('Collection updated from the cloud'); route(); }
+      else if (sync.hash === ch) await push();
+      else askConflict(local, cloudData, rows[0].updated_at);
+      state = 'ok'; lastErr = '';
+    } catch (e) { state = 'error'; lastErr = e.message; if (!quiet) toast('Cloud sync failed: ' + e.message); }
+    finally { busy = false; refreshPanel(); }
+  }
+  function askConflict(local, cloudData, at) {
+    const n = d => Object.values(d.cards || {}).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
+    openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 10px">Which collection should I keep?</h2>
+      <p class="sub" style="margin-bottom:14px">This phone and your cloud copy both have changes the other doesn't.</p>
+      <div class="panel"><b>This phone</b><p class="small">${n(local)} cards</p></div>
+      <div class="panel"><b>Cloud copy</b><p class="small">${n(cloudData)} cards · saved ${esc(new Date(at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p></div>
+      <div class="form"><button class="btn pri" data-pick="combine">Combine both (recommended)</button><button class="btn" data-pick="cloud">Use the cloud copy</button><button class="btn" data-pick="local">Keep this phone's copy</button></div>
+      <p class="small" style="margin-top:10px">Combine keeps every card from both, using the higher quantity where they differ.</p>`);
+    sheetBody.onclick = async e => {
+      const p = e.target.closest('[data-pick]')?.dataset.pick; if (!p) return;
+      if (p === 'cloud') adopt(cloudData);
+      if (p === 'combine') adopt(combine(local, cloudData));
+      closeSheet();
+      try { await push(); toast(p === 'cloud' ? 'Using the cloud copy' : p === 'combine' ? 'Combined and synced' : 'Kept this phone’s copy'); } catch (err) { toast('Cloud sync failed: ' + err.message); }
+      route();
+    };
+  }
+  // called after every local save: push real changes a moment later
+  function changed() {
+    if (!enabled || !sess) return;
+    if (hash(snapshot()) === sync.hash) return;
+    clearTimeout(pushT);
+    pushT = setTimeout(async () => { if (busy) return changed(); state = 'syncing'; refreshPanel(); try { await push(); state = 'ok'; lastErr = ''; } catch (e) { state = 'error'; lastErr = e.message; } refreshPanel(); }, 2500);
+  }
+  async function priceHistory(cardId) {
+    if (!enabled || !sess) return null;
+    try { return await rest(`prices?select=day,variant,aud&card_id=eq.${encodeURIComponent(cardId)}&order=day.asc&limit=1000`); } catch { return null; }
+  }
+  async function valueHistory() {
+    if (!enabled || !sess) return null;
+    try { const u = await user(); return await rest(`value_history?select=day,aud&user_id=eq.${u.id}&order=day.asc&limit=1000`); } catch { return null; }
+  }
+  function status() {
+    if (!enabled) return { enabled };
+    return { enabled, signedIn: !!sess, email: sess?.user?.email, state, lastErr, at: sync.at };
+  }
+  let panelHook = null;
+  function refreshPanel() { panelHook && panelHook(); }
+  return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, onPanel: f => { panelHook = f; } };
+})();
+// merge daily cloud points into a local [day, value] series
+function mergeSeries(local, rows, max) {
+  const m = new Map((local || []).map(p => [p[0], p[1]]));
+  const t = today();
+  for (const r of rows || []) if (!(r.day === t && m.has(t))) m.set(r.day, +r.aud);
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-max);
+}
+
 /* ---------- overlay scroll indicator ---------- */
 {
   const bar = $('#sbar'); let hideT, raf = 0;
@@ -691,7 +872,14 @@ async function viewSettings(tok) {
 }
 
 /* ---------- start ---------- */
+const signingIn = cloud.enabled && /access_token=/.test(location.hash);
 route();
+if (cloud.enabled) {
+  if (!signingIn) cloud.pull({ quiet: true });
+  let lastPull = Date.now();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastPull > 60e3) { lastPull = Date.now(); cloud.pull({ quiet: true }); } });
+  addEventListener('online', () => cloud.pull({ quiet: true }));
+}
 // quietly retry unmatched imports once a day
 if (S.pending.length && Date.now() - (S.lastRetry || 0) > DAY) { S.lastRetry = Date.now(); save(); retryPending().then(n => n && toast(`${n} imported cards matched now`)).catch(() => {}); }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
