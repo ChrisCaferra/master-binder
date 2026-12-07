@@ -1,0 +1,19 @@
+name: Find missing set logos
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  logos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/find-logos.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logos
+          path: out/
