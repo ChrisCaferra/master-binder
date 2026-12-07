@@ -676,6 +676,20 @@ async function viewSettings(tok) {
   $('#wipe').onclick = e => { if (e.target.dataset.sure) { S = blankStore(); save(); toast('Collection deleted'); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete everything'; } };
 }
 
+/* ---------- overlay scroll indicator ---------- */
+{
+  const bar = $('#sbar'); let hideT, raf = 0;
+  const place = () => {
+    raf = 0;
+    const vh = innerHeight, dh = document.documentElement.scrollHeight;
+    if (dh <= vh + 2) { bar.classList.remove('show'); return; }
+    const h = Math.max(36, vh * vh / dh), y = scrollY / (dh - vh) * (vh - h);
+    bar.style.height = h + 'px'; bar.style.transform = `translateY(${y}px)`;
+    bar.classList.add('show'); clearTimeout(hideT); hideT = setTimeout(() => bar.classList.remove('show'), 700);
+  };
+  addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(place); }, { passive: true });
+}
+
 /* ---------- start ---------- */
 route();
 // quietly retry unmatched imports once a day
