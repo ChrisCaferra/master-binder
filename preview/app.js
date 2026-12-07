@@ -32,7 +32,7 @@ function toast(msg, undo, label = 'Undo', ms) {
 
 /* ---------- collection store (localStorage) ---------- */
 const KEY = 'mb.collection.v1';
-function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, settings: { source: 'tcgplayer', fxOverride: null } }; }
+function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, want: {}, paid: {}, myShares: [], settings: { source: 'tcgplayer', fxOverride: null } }; }
 let S = blankStore();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
 S.settings = Object.assign(blankStore().settings, S.settings || {});
@@ -273,6 +273,143 @@ function storeSummary(set, m, complete) {
   save();
 }
 
+/* ---------- want list, paid prices, movers, share links ---------- */
+const GRADES = ['Raw', 'PSA 10', 'PSA 9', 'PSA 8', 'PSA 7', 'BGS 10', 'BGS 9.5', 'BGS 9', 'CGC 10', 'CGC 9.5', 'CGC 9', 'Other graded'];
+const setOf = id => id.replace(/-[^-]+$/, '');
+const keyShort = vkey => vShort({ key: vkey, label: VLABEL[vkey] || S.names?.[vkey] || vkey });
+const lastPrice = key => { const ov = S.priceOverride[key]; if (ov != null && ov !== '') return +ov; const h = S.ph[key]; return h?.length ? h[h.length - 1][1] : null; };
+function paidSummary() {
+  let paid = 0, value = 0, n = 0;
+  for (const [k, pd] of Object.entries(S.paid || {})) {
+    if (pd?.paid == null) continue; const [id, v] = k.split('|'); const q = qty(id, v); if (!q) continue;
+    const pr = lastPrice(k); if (pr == null) continue;
+    paid += pd.paid * q; value += pr * q; n += q;
+  }
+  return n ? { paid, value, pl: value - paid, pct: paid ? (value - paid) / paid * 100 : 0, n } : null;
+}
+function movers() {
+  const out = [];
+  for (const [id, vs] of Object.entries(S.cards)) for (const [v, q] of Object.entries(vs)) {
+    if (!q) continue; const h = S.ph[id + '|' + v]; if (!h || h.length < 2) continue;
+    const dl = deltaSince(h, 7); if (!dl || dl.from === h[h.length - 1][0] || Math.abs(dl.pct) < 0.5 || Math.abs(dl.abs) < 0.05) continue;
+    out.push({ id, v, now: h[h.length - 1][1], ...dl });
+  }
+  out.sort((a, b) => b.pct - a.pct);
+  return { up: out.filter(x => x.pct > 0).slice(0, 3), down: out.filter(x => x.pct < 0).reverse().slice(0, 3) };
+}
+async function wantRows(fx) {
+  const ids = Object.keys(S.want || {}); const rows = [];
+  await pool(ids, 6, async id => {
+    const w = S.want[id]; let d = null; try { d = await getCard(id); } catch {}
+    const pr = priceFor(id, w.v, d, fx); if (pr && pr.src !== 'manual') recordPrice(id + '|' + w.v, pr.aud);
+    rows.push({ id, w, d, pr, name: d?.name || w.name || id, image: d?.image || w.image || '', set: d?.set?.name || '', hit: w.target != null && pr && pr.aud <= w.target });
+  });
+  return rows.sort((a, b) => (b.hit - a.hit) || (a.w.at || '').localeCompare(b.w.at || ''));
+}
+async function fillHomeExtras(fx, tok) {
+  const box = $('#extras'); if (!box) return;
+  const mv = movers(), want = await wantRows(fx);
+  const metaIds = [...new Set([...mv.up, ...mv.down].map(x => x.id))]; const meta = {};
+  await pool(metaIds, 6, async id => { try { meta[id] = await getCard(id); } catch {} });
+  if (tok !== routeToken) return;
+  const hits = want.filter(r => r.hit);
+  const mrow = x => { const d = meta[x.id]; const c = x.abs > 0 ? 'up' : 'down'; return `<button class="mover" data-card="${esc(x.id)}"><span class="mthumb">${artImg(d?.image, 'low')}</span><span class="mname">${esc(d?.name || x.id)}<span class="small">${esc(keyShort(x.v))} · ${aud(x.now)}</span></span><span class="mchg ${c}">${c === 'up' ? '▲' : '▼'} ${Math.abs(x.pct).toFixed(1)}%</span></button>`; };
+  box.innerHTML = `
+    ${hits.length ? `<button class="alertbar" data-jump="want"><b>🔔 ${hits.length} want list ${hits.length === 1 ? 'card is' : 'cards are'} under your price</b><span>${hits.slice(0, 2).map(r => esc(r.name)).join(', ')}${hits.length > 2 ? ' and more' : ''}</span></button>` : ''}
+    ${mv.up.length || mv.down.length ? `<div class="sec"><h2>Movers this week</h2><span class="small">Your cards</span></div>
+      <div class="movers">${mv.up.length ? `<div class="mcol"><div class="mhd up">Up</div>${mv.up.map(mrow).join('')}</div>` : ''}${mv.down.length ? `<div class="mcol"><div class="mhd down">Down</div>${mv.down.map(mrow).join('')}</div>` : ''}</div>` : ''}
+    <div class="sec" id="want"><h2>Want list</h2>${want.length ? '<button id="sharewant">Share</button>' : ''}</div>
+    ${want.length ? `<div class="wantlist">${want.map(r => `<button class="wrow ${r.hit ? 'hit' : ''}" data-card="${esc(r.id)}"><span class="mthumb">${artImg(r.image, 'low')}</span>
+        <span class="mname">${esc(r.name)}<span class="small">${esc(r.set)}${r.set ? ' · ' : ''}${esc(keyShort(r.w.v))}</span></span>
+        <span class="wprice"><b class="num">${r.pr ? aud(r.pr.aud) : '–'}</b><span class="small">${r.w.target != null ? (r.hit ? 'under ' : 'alert under ') + aud(r.w.target) : 'no alert set'}</span></span></button>`).join('')}</div>`
+      : `<div class="wempty">Tap <b>♡ Want</b> on any card to track it here. Set a price and the app flags it when the market drops under it.</div>`}`;
+  box.onclick = e => {
+    const c = e.target.closest('[data-card]'); if (c) { openCard(c.dataset.card, null, null, fx, () => route()); return; }
+    if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' });
+    if (e.target.closest('#sharewant')) openShare('want', '', 'Want list');
+  };
+  // one toast per card per day for new price hits
+  const seen = (S.seen ||= {}).alerted ||= {}, t = today(), fresh = hits.filter(r => seen[r.id] !== t);
+  if (fresh.length) { fresh.forEach(r => seen[r.id] = t); save(); toast(fresh.length === 1 ? `Price alert: ${fresh[0].name} is ${aud(fresh[0].pr.aud)}` : `Price alert: ${fresh.length} want list cards are under your price`); }
+}
+
+// shares: read-only snapshots anyone with the link can open; revoking deletes them
+const shareUrl = id => location.origin + location.pathname.replace(/[^/]*$/, '') + 'share.html?s=' + encodeURIComponent(id);
+const newShareId = () => { const a = new Uint8Array(12); crypto.getRandomValues(a); return [...a].map(b => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join(''); };
+async function buildShare(kind, scope) {
+  const fx = await getFx(), r2 = v => v == null ? null : Math.round(v * 100) / 100;
+  const owner = (S.settings.shareName || '').trim();
+  if (kind === 'set') {
+    const set = await getSet(scope), det = {};
+    await pool(set.cards, 6, async c => { try { det[c.id] = await getCard(c.id); } catch {} });
+    const m = computeSet(set, det, fx);
+    return { kind, owner, title: set.name, set: { name: set.name, logo: set.logo || '', serie: set.serie?.name || '' }, at: today(),
+      stats: { base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: r2(m.value), cards: m.rows.filter(r => r.ownedAny).length },
+      cards: m.rows.map(r => ({ id: r.c.id, n: r.c.name, no: r.c.localId, img: r.c.image || '', v: r.vrows.map(v => [vShort(v), v.q, r2(v.pr?.aud)]) })) };
+  }
+  if (kind === 'want') {
+    const rows = await wantRows(fx);
+    return { kind, owner, title: 'Want list', at: today(), stats: { cards: rows.length },
+      cards: rows.map(r => ({ id: r.id, n: r.name, no: r.d?.localId || '', img: r.image, s: r.set, v: [[keyShort(r.w.v), 0, r2(r.pr?.aud)]], t: r.w.target })) };
+  }
+  const ids = Object.keys(S.cards).filter(id => Object.values(S.cards[id]).some(q => q > 0)), det = {};
+  await pool(ids, 6, async id => { try { det[id] = await getCard(id); } catch {} });
+  let value = 0, count = 0;
+  const cards = ids.map(id => {
+    const d = det[id], vs = variantsFor(id, d, setOf(id)).filter(v => qty(id, v.key));
+    const v = vs.map(x => { const pr = priceFor(id, x.key, d, fx), q = qty(id, x.key); if (pr) value += pr.aud * q; count += q; return [vShort(x), q, r2(pr?.aud)]; });
+    return { id, n: d?.name || id, no: d?.localId || '', img: d?.image || '', s: d?.set?.name || '', v, top: Math.max(0, ...v.map(x => x[2] || 0)) };
+  }).sort((a, b) => b.top - a.top);
+  return { kind, owner, title: 'Collection', at: today(), stats: { cards: count, unique: cards.length, sets: new Set(ids.map(setOf)).size, value: r2(value) }, cards };
+}
+let shareRefreshT = 0;
+async function refreshShares(force) {
+  if (!S.myShares?.length || !cloud.status().signedIn) return;
+  if (!force && Date.now() - shareRefreshT < 5 * 60e3) return;
+  shareRefreshT = Date.now();
+  for (const sh of S.myShares) { const data = await buildShare(sh.kind, sh.scope); await cloud.shares.save({ id: sh.id, kind: sh.kind, scope: sh.scope || null, title: data.title, data }); }
+}
+function openShare(kind, scope, title) {
+  const st = cloud.status();
+  if (!st.enabled || !st.signedIn) { toast('Sign in to Cloud backup first, then you can share'); location.hash = '#/settings'; return; }
+  const existing = (S.myShares || []).find(x => x.kind === kind && (x.scope || '') === (scope || ''));
+  const draw = (sh, busy) => {
+    sheetBody.innerHTML = `<div class="sharebox"><h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 6px">Share ${esc(title.toLowerCase() === 'collection' ? 'your collection' : title)}</h2>
+      <p class="sub" style="margin-bottom:14px">Friends get a read-only page with the cards, versions and values. Nothing else in your account is shared, and you can switch the link off any time.</p>
+      <label class="shname">Show my name as<input type="text" id="shname" maxlength="30" placeholder="e.g. Chris" value="${esc(S.settings.shareName || '')}"></label>
+      ${sh ? `<div class="shlink"><span>${esc(shareUrl(sh.id))}</span></div>
+        <div class="row"><button class="btn pri" id="shgo">${navigator.share ? 'Share link' : 'Copy link'}</button>${navigator.share ? '<button class="btn" id="shcopy">Copy</button>' : ''}<a class="btn ghost" href="${esc(shareUrl(sh.id))}" target="_blank" rel="noopener">Open</a></div>
+        <div class="row" style="margin-top:14px"><button class="btn" id="shupd" ${busy ? 'disabled' : ''}>${busy ? 'Updating…' : 'Update now'}</button><button class="btn ghost danger" id="shoff">Turn off link</button></div>
+        <p class="small" style="margin-top:10px">It updates on its own when your collection syncs.</p>`
+      : `<button class="btn pri" id="shmake" ${busy ? 'disabled' : ''}>${busy ? 'Making your link…' : 'Create share link'}</button>`}</div>`;
+  };
+  openSheet('', null); let sh = existing; draw(sh);
+  const saveName = () => { const v = ($('#shname')?.value || '').trim(); if (v !== (S.settings.shareName || '')) { S.settings.shareName = v; save(); } };
+  sheetBody.onclick = async e => {
+    const id = e.target.id;
+    try {
+      if (id === 'shmake' || id === 'shupd') {
+        saveName(); draw(sh, true);
+        const s2 = sh || { id: newShareId(), kind, scope: scope || '' };
+        const data = await buildShare(kind, scope); await cloud.shares.save({ id: s2.id, kind, scope: scope || null, title: data.title, data });
+        if (!sh) { (S.myShares ||= []).push(s2); save(); sh = s2; }
+        draw(sh); toast(id === 'shmake' ? 'Share link ready' : 'Share updated');
+      }
+      if (id === 'shgo') { if (navigator.share) await navigator.share({ title: `${S.settings.shareName ? S.settings.shareName + "'s " : ''}${title === 'Collection' ? 'Pokémon collection' : title}`, url: shareUrl(sh.id) }).catch(() => {}); else { await navigator.clipboard.writeText(shareUrl(sh.id)); toast('Link copied'); } }
+      if (id === 'shcopy') { await navigator.clipboard.writeText(shareUrl(sh.id)); toast('Link copied'); }
+      if (id === 'shoff') { await cloud.shares.remove(sh.id); S.myShares = S.myShares.filter(x => x.id !== sh.id); save(); sh = null; draw(sh); toast('Link turned off. It no longer opens.'); }
+    } catch (err) { draw(sh); toast('Sharing failed: ' + err.message); }
+  };
+  sheetBody.onchange = e => { if (e.target.id === 'shname') saveName(); };
+}
+function sharesPanelHTML() {
+  const list = S.myShares || [];
+  return `<h2>Share with friends</h2><p>Send a read-only link to your collection, a set or your want list. Turn any link off and it stops working straight away.</p>
+    ${list.length ? `<ul class="shlist">${list.map(x => `<li><span><b>${esc(x.kind === 'set' ? (S.summaries[x.scope]?.name || x.scope) : x.kind === 'want' ? 'Want list' : 'Collection')}</b><span class="small">${x.kind === 'set' ? 'Set' : 'Link'}</span></span><button class="linkbtn" data-shopen="${esc(x.kind)}|${esc(x.scope || '')}">Manage</button></li>`).join('')}</ul>` : ''}
+    <div class="row"><button class="btn pri" data-shopen="collection|">Share my collection</button><button class="btn" data-shopen="want|">Share want list</button></div>
+    <p class="small" style="margin-top:8px">To share one set, open it and tap ⋯.</p>`;
+}
+
 /* ---------- routing ---------- */
 let routeToken = 0;
 function route() {
@@ -318,14 +455,17 @@ async function viewBinder(tok) {
       <span class="big num">${aud(totalValue)}</span>
       ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Daily change shows from tomorrow' : 'Mark cards in a set to see your value'}</span>`}
       ${sparkSVG((S.history || []).slice(-60))}
+      ${(() => { const ps = paidSummary(); if (!ps) return ''; const c = Math.abs(ps.pl) < 0.005 ? 'flat' : ps.pl > 0 ? 'up' : 'down'; return `<div class="plrow"><span>Paid ${aud(ps.paid)} for ${ps.n} ${ps.n === 1 ? 'card' : 'cards'}</span><span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(ps.pl))} (${Math.abs(ps.pct).toFixed(1)}%)</span></div>`; })()}
       <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
     </section>
     ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
     ${fan}
+    <div id="extras" style="margin-top:${top.length ? 40 : 0}px"></div>
     ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
     ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
       ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
     <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
+  fillHomeExtras(fx, tok);
   if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
   view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
   // sets saved before the redesign have no top cards yet: fill them from cached data, then redraw once
@@ -535,15 +675,24 @@ async function openCard(cardId, set, details, fx, redraw) {
     const cm = d?.pricing?.cardmarket;
     sheetBody.innerHTML = `<div class="cs">
       <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
-      <h2 id="sheet-title">${esc(brief.name)}</h2>
+      <div class="cs-title"><h2 id="sheet-title">${esc(brief.name)}</h2><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ Wanted' : '♡ Want'}</button></div>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
+      ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
+        <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
+        <div class="wr"><label>Alert under<span class="pfx"><input type="number" inputmode="decimal" step="0.01" min="0" data-wt value="${esc(w.target ?? '')}" placeholder="AUD"></span></label>
+        ${priced.length > 1 ? `<label>Version<select data-wv>${priced.map(x => `<option value="${esc(x.v.key)}" ${x.v.key === w.v ? 'selected' : ''}>${esc(vShort(x.v))}</option>`).join('')}</select></label>` : ''}</div></div>`; })() : ''}
       ${main ? `<div class="pchart" id="pchart"></div>` : ''}
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
         <div class="vr ${q ? 'on' : ''}">
           <div><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
           <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
+          ${(() => { const pd = S.paid[ok]; if (!pd || (pd.paid == null && (!pd.grade || pd.grade === 'Raw'))) return ''; const pl = pd.paid != null && pr ? pr.aud - pd.paid : null; const c = pl == null || Math.abs(pl) < 0.005 ? 'flat' : pl > 0 ? 'up' : 'down';
+            return `<div class="vpl">${pd.grade && pd.grade !== 'Raw' ? `<span class="grade">${esc(pd.grade)}</span>` : ''}${pd.paid != null ? `<span>Paid ${aud(pd.paid)}</span>` : ''}${pl != null ? `<span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(pl))}${pd.paid ? ` (${Math.abs(pl / pd.paid * 100).toFixed(0)}%)` : ''}${q > 1 ? ' each' : ''}</span>` : ''}${pd.grade && pd.grade !== 'Raw' && S.priceOverride[ok] == null ? '<span class="small">Graded: set your own price for a true value</span>' : ''}</div>`; })()}
           <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">−</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">+</button></div>
-          <details ${S.priceOverride[ok] != null ? 'open' : ''}><summary>Set my own price</summary><div class="ovrow"><input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD">
+          <details><summary>Paid, grade and own price</summary><div class="ovgrid">
+            <label>I paid (each)<input type="number" inputmode="decimal" step="0.01" min="0" data-paid="${esc(ok)}" value="${esc(S.paid[ok]?.paid ?? '')}" placeholder="AUD"></label>
+            <label>Grade<select data-grade="${esc(ok)}">${GRADES.map(g => `<option ${(S.paid[ok]?.grade || 'Raw') === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
+            <label>My own price<input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD"></label></div><div class="ovrow">
             ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this version</button>` : ''}</div></details>
         </div>`; }).join('')}
       <form class="form" id="addv" style="margin-top:18px"><label>Add another version of this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form>
@@ -568,10 +717,24 @@ async function openCard(cardId, set, details, fx, redraw) {
   sheetBody.onclick = e => {
     const b = e.target.closest('[data-step]');
     if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop; render(); sheet.querySelector('.sheet-panel').scrollTop = st; }
+    if (e.target.closest('#wantbtn')) {
+      if (S.want[cardId]) { delete S.want[cardId]; toast('Removed from your want list'); }
+      else { const vs = variantsFor(cardId, d, setId), miss = vs.find(v => !qty(cardId, v.key)) || vs[0]; S.want[cardId] = { v: (pc.v && vs.some(v => v.key === pc.v)) ? pc.v : miss?.key || 'normal', target: null, at: today(), name: brief.name, image: brief.image || d?.image || '' }; toast('Added to your want list'); }
+      save(); keepScroll(); return;
+    }
     const del = e.target.closest('[data-delv]');
     if (del) { S.cardCustom[cardId] = (S.cardCustom[cardId] || []).filter(c => c.key !== del.dataset.delv); setQty(cardId, del.dataset.delv, 0); save(); render(); }
   };
-  sheetBody.onchange = e => { const k = e.target.dataset.ov; if (k) { const val = e.target.value.trim(); if (val === '' || isNaN(+val)) delete S.priceOverride[k]; else S.priceOverride[k] = +(+val).toFixed(2); save(); render(); } };
+  const keepScroll = () => { const pnl = sheet.querySelector('.sheet-panel'), st = pnl.scrollTop, open = [...sheetBody.querySelectorAll('details')].map(x => x.open); render(); [...sheetBody.querySelectorAll('details')].forEach((x, i) => x.open = !!open[i]); pnl.scrollTop = st; };
+  const num = v => { v = String(v).trim(); return v === '' || isNaN(+v) ? null : +(+v).toFixed(2); };
+  sheetBody.onchange = e => {
+    const t = e.target, k = t.dataset.ov;
+    if (k) { const val = num(t.value); if (val == null) delete S.priceOverride[k]; else S.priceOverride[k] = val; save(); keepScroll(); }
+    if (t.dataset.paid) { const pd = S.paid[t.dataset.paid] ||= {}; pd.paid = num(t.value); if (pd.paid == null && (!pd.grade || pd.grade === 'Raw')) delete S.paid[t.dataset.paid]; save(); keepScroll(); }
+    if (t.dataset.grade) { const pd = S.paid[t.dataset.grade] ||= {}; pd.grade = t.value; if (pd.paid == null && pd.grade === 'Raw') delete S.paid[t.dataset.grade]; save(); keepScroll(); }
+    if (t.hasAttribute('data-wt') && S.want[cardId]) { S.want[cardId].target = num(t.value); save(); keepScroll(); }
+    if (t.hasAttribute('data-wv') && S.want[cardId]) { S.want[cardId].v = t.value; save(); keepScroll(); }
+  };
   sheetBody.onsubmit = e => {
     e.preventDefault(); const label = new FormData(e.target).get('label').trim(); if (!label) return;
     const key = 'c:' + slug(label); S.names[key] = label;
@@ -590,6 +753,7 @@ function setMenu(set, getModel, redraw) {
       <form class="form" id="rule"><label>Name it<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
         <div><div class="small" style="margin-bottom:6px">Add it to these rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
         <button class="btn pri">Add to set</button></form></div>
+    <div class="panel"><h2>Share this set</h2><p class="small">Send friends a read-only page showing what you have and what you still need.</p><button class="btn pri" id="shareset">Share ${esc(set.name)}</button></div>
     <div class="panel"><h2>Shopping list</h2><p class="small">Copy everything you're missing from this set.</p>
       <div class="row"><button class="btn" id="copymiss">Copy missing list</button><button class="btn ghost" id="copybase">Base set only</button></div><textarea class="out" id="missout" hidden readonly></textarea></div>
     <div class="panel"><h2>Refresh</h2><p class="small">Prices refresh daily on their own. Force a reload of this set's card data now.</p><button class="btn" id="refresh">Reload card data</button></div>`, redraw);
@@ -603,6 +767,7 @@ function setMenu(set, getModel, redraw) {
       const ta = $('#missout'); ta.hidden = false; ta.value = txt;
       try { await navigator.clipboard.writeText(txt); toast(`Copied ${lines.length} cards`); } catch { ta.select(); toast('Select and copy the list below'); }
     }
+    if (e.target.id === 'shareset') { closeSheet(); openShare('set', set.id, set.name); return; }
     if (e.target.id === 'refresh') { e.target.disabled = true; await getSet(set.id, true).catch(() => {}); await pool(set.cards, 6, c => getCard(c.id, true)); closeSheet(); route(); }
   };
   sheetBody.onsubmit = e => {
@@ -733,6 +898,7 @@ async function viewSettings(tok) {
         <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
     </div>
     <div class="panel" id="cloudbox"></div>
+    <div class="panel" id="sharebox">${sharesPanelHTML()}</div>
     <div class="panel"><h2>Backup file</h2>
       <p>${cloud.status().signedIn ? 'A file copy of your collection' : `Without cloud backup your collection (${nCards} cards) lives in this browser only. Download a copy now and then`}, to keep or to move to another device.</p>
       <div class="row"><button class="btn pri" id="exp">Download backup</button><button class="btn" id="copyexp">Copy backup</button><label class="btn" for="impfile">Restore backup</label><input type="file" id="impfile" accept=".json,application/json" hidden></div>
@@ -768,6 +934,7 @@ async function viewSettings(tok) {
     $('#signout').onclick = e => { if (e.target.dataset.sure) { cloud.signOut(); renderCloud(); toast('Signed out. Your collection stays on this phone.'); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to sign out'; } };
   };
   renderCloud(); cloud.onPanel(renderCloud);
+  $('#sharebox').onclick = e => { const b = e.target.closest('[data-shopen]'); if (!b) return; const [k, sc] = b.dataset.shopen.split('|'); openShare(k, sc, k === 'set' ? (S.summaries[sc]?.name || 'Set') : k === 'want' ? 'Want list' : 'Collection'); };
   if (cloud.status().signedIn && !cloud.status().email) cloud.user().then(renderCloud);
   const backup = () => JSON.stringify({ app: 'master-binder', exported: new Date().toISOString(), ...S, summaries: undefined }, null, 1);
   $('#exp').onclick = () => {
@@ -822,7 +989,7 @@ const cloud = (() => {
 
   // only the parts that matter decide whether two copies differ; caches and history don't
   const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
-  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {} }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
+  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {}, w: d.want || {}, pd: d.paid || {}, sh: d.myShares || [] }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
   const snapshot = () => { const { summaries, ...rest } = S; return rest; };
   const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length;
 
@@ -868,6 +1035,7 @@ const cloud = (() => {
     const data = snapshot(), h = hash(data);
     await rest('collections?on_conflict=user_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: u.id, data, updated_at: new Date().toISOString() }) });
     setSync({ hash: h, at: Date.now() });
+    if (typeof refreshShares === 'function') setTimeout(() => refreshShares().catch(() => {}), 500);
   }
   function adopt(data) {
     const keep = S.summaries;
@@ -885,6 +1053,9 @@ const cloud = (() => {
     for (const [id, list] of Object.entries(a.setRules || {})) { const l = out.setRules[id] ||= []; for (const x of list) l.some(y => y.key === x.key) || l.push(x); }
     out.priceOverride = { ...(b.priceOverride || {}), ...(a.priceOverride || {}) };
     out.names = { ...(b.names || {}), ...(a.names || {}) };
+    out.want = { ...(b.want || {}), ...(a.want || {}) };
+    out.paid = { ...(b.paid || {}), ...(a.paid || {}) };
+    out.myShares = [...(a.myShares || []), ...(b.myShares || []).filter(x => !(a.myShares || []).some(y => y.id === x.id))];
     const pk = u => [u.setName, u.num, u.name, u.vari].join('|'), seen = new Set();
     out.pending = [...(a.pending || []), ...(b.pending || [])].filter(u => !seen.has(pk(u)) && seen.add(pk(u)));
     return out;
@@ -945,7 +1116,11 @@ const cloud = (() => {
   }
   let panelHook = null;
   function refreshPanel() { panelHook && panelHook(); }
-  return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, onPanel: f => { panelHook = f; } };
+  const shares = {
+    save: async row => { const u = await user(); if (!u) throw new Error('Sign in first'); await rest('shares?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ ...row, user_id: u.id, updated_at: new Date().toISOString() }) }); },
+    remove: id => rest(`shares?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  };
+  return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, shares, onPanel: f => { panelHook = f; } };
 })();
 // merge daily cloud points into a local [day, value] series
 function mergeSeries(local, rows, max) {

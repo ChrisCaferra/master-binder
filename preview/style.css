@@ -291,3 +291,45 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .pc-stats b{font:700 14px var(--display)}
 .pc-empty p{font-size:13px;color:var(--mute);line-height:1.45;margin:10px 0 0}.pc-empty p b{color:var(--ink)}
 .pc-ghost{height:56px;margin-top:12px;border-radius:8px;background:linear-gradient(180deg,transparent 60%,rgba(122,252,255,.08)),repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,transparent 1px 28px)}
+
+/* want list, paid, movers, sharing */
+.cs-title{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.wantbtn{flex:none;min-height:40px;padding:0 14px;border-radius:99px;border:1.5px solid var(--edge);background:transparent;color:var(--ink);font:700 13px "Inter";cursor:pointer}
+.wantbtn[aria-pressed=true]{border-color:transparent;background:linear-gradient(#15161d,#15161d) padding-box,var(--foil) border-box;color:var(--pink)}
+.wantp{margin-top:14px;padding:12px 14px;border-radius:16px;background:var(--glass);border:1px solid var(--edge)}
+.wantp.hit{border-color:transparent;background:linear-gradient(#17181f,#17181f) padding-box,var(--foil) border-box}
+.wantp .wl{display:grid;gap:2px}
+.wantp .wr{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+.wantp label,.ovgrid label,.shname{display:grid;gap:4px;font-size:12px;color:var(--mute);font-weight:600}
+.wantp input,.wantp select,.ovgrid input,.ovgrid select,.shname input{min-height:40px;padding:6px 10px;border-radius:10px;border:1px solid var(--edge);background:#13141a;font-size:16px;color:var(--ink);width:120px;box-sizing:border-box}
+.wantp select{width:90px}
+.ovgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.ovgrid input,.ovgrid select{width:100%}
+.vpl{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:12.5px;color:var(--mute)}
+.vpl .delta{font-size:12.5px}
+.grade{font:700 11px "Inter";padding:2px 7px;border-radius:6px;background:var(--glass2);color:var(--ink)}
+.plrow{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid var(--edge);font-size:13px;color:var(--mute)}
+.alertbar{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:2px;width:100%;margin-top:14px;padding:12px 14px;border-radius:16px;border:1.5px solid transparent;background:linear-gradient(#14151c,#14151c) padding-box,var(--foil) border-box;font-size:14px}
+.alertbar span{font-size:12.5px;color:var(--mute)}
+.movers{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.mcol{display:grid;gap:6px;align-content:start}
+.mhd{font:700 12px "Inter";text-transform:uppercase;letter-spacing:.08em;color:var(--mute)}.mhd.up{color:var(--up)}.mhd.down{color:var(--down)}
+.mover,.wrow{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px;border-radius:12px;background:var(--glass)}
+.mthumb{width:36px;aspect-ratio:63/88;border-radius:3px;overflow:hidden;background:#1a1b23;display:block}
+.mthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.mname{display:grid;font-weight:600;font-size:13.5px;line-height:1.25;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mname .small{font-size:12px;font-weight:500}
+.mchg{font:700 12.5px "Inter";font-variant-numeric:tabular-nums}.mchg.up{color:var(--up)}.mchg.down{color:var(--down)}
+.wantlist{display:grid;gap:8px}
+.wrow{grid-template-columns:44px minmax(0,1fr) auto;padding:10px}
+.wrow .mthumb{width:44px}
+.wrow.hit{border:1.5px solid transparent;background:linear-gradient(#17181f,#17181f) padding-box,var(--foil) border-box}
+.wprice{display:grid;text-align:right}.wprice b{font:700 14px var(--display)}.wprice .small{font-size:11.5px}
+.wrow.hit .wprice .small{color:var(--up)}
+.wempty{padding:16px;border-radius:14px;border:1px dashed var(--edge);color:var(--mute);font-size:13.5px;line-height:1.45}
+.shlink{margin:14px 0 10px;padding:12px 14px;border-radius:12px;background:#13141a;border:1px solid var(--edge);font:600 13px ui-monospace,monospace;word-break:break-all;color:var(--cyan)}
+.shname input{width:100%;margin-bottom:6px}
+.shlist{list-style:none;padding:0;margin:10px 0 12px;display:grid;gap:6px}
+.shlist li{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.03)}
+.shlist li>span{display:grid}
+.btn.danger{color:var(--down)}
