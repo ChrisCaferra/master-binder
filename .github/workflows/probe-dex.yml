@@ -18,7 +18,7 @@ jobs:
           const set = await j('sets/' + sets[0].id);
           console.log(`::notice title=set::${set.id} ${set.name} ${JSON.stringify(set.cardCount)} cards=${set.cards.length}`);
           const out = [];
-          for (const c of set.cards) { const d = await j('cards/' + encodeURIComponent(c.id));
+          for (const c of set.cards) { let d; try { d = await j("cards/" + encodeURIComponent(c.id)); } catch (e) { out.push(c.localId + " ERR " + e.message); continue; }
             out.push(`${c.localId} ${d.name} [${d.rarity}] v=${Object.entries(d.variants || {}).filter(([, x]) => x).map(([k]) => k).join(',')} vd=${JSON.stringify(d.variants_detailed || [])} tp=${Object.keys(d.pricing?.tcgplayer || {}).filter(k => !['updated', 'unit'].includes(k)).join(',')}`);
             if (/spiritomb/i.test(d.name)) console.log(`::notice title=spiritomb ${c.id}::${JSON.stringify({ variants: d.variants, variants_detailed: d.variants_detailed, tcgplayer: d.pricing?.tcgplayer, rarity: d.rarity }).replace(/%/g, '')}`);
           }
