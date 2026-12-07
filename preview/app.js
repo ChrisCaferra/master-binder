@@ -1,0 +1,919 @@
+/* Master Binder: Pokémon TCG master set tracker. Personal use.
+   Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
+   Collection lives in localStorage; API responses cached in IndexedDB. */
+{
+const API = 'https://api.tcgdex.net/v2/en';
+const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
+const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
+const DAY = 864e5;
+const TTL = { series: 3 * DAY, set: 3 * DAY, card: 1 * DAY, fx: 0.5 * DAY };
+const HIDE_SERIES = new Set(['tcgp']); // TCG Pocket is digital
+const BASE_VARIANTS = ['normal', 'holo', 'reverse', 'firstEdition', 'wPromo'];
+const VLABEL = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse holo', firstEdition: '1st edition', wPromo: 'W promo' };
+const VSHORT = { normal: 'N', holo: 'H', reverse: 'RH', firstEdition: '1st', wPromo: 'WP' };
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view');
+const audFmt = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
+const aud = v => v == null || isNaN(v) ? '–' : audFmt.format(v);
+const pct = (a, b) => b ? Math.floor(a / b * 1000) / 10 : 0;
+const normNum = s => String(s ?? '').trim().split('/')[0].replace(/^0+(?=.)/, '').toUpperCase();
+const normName = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
+const slug = s => normName(s).replace(/ /g, '-');
+
+/* ---------- toast ---------- */
+let toastT;
+function toast(msg, undo, label = 'Undo', ms) {
+  const t = $('#toast'); t.textContent = msg;
+  if (undo) { const b = document.createElement('button'); b.textContent = label; b.className = 'undo'; b.onclick = () => { undo(); t.classList.remove('show'); }; t.append(b); }
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms || (undo ? 4500 : 2600));
+}
+
+/* ---------- collection store (localStorage) ---------- */
+const KEY = 'mb.collection.v1';
+function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, settings: { source: 'tcgplayer', fxOverride: null } }; }
+let S = blankStore();
+try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
+S.settings = Object.assign(blankStore().settings, S.settings || {});
+let saveT;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage is full or blocked'); } cloud.changed(); }, 150); }
+function qty(cardId, v) { return S.cards[cardId]?.[v] || 0; }
+function setQty(cardId, v, n) {
+  n = Math.max(0, Math.min(999, n | 0));
+  const c = S.cards[cardId] || (S.cards[cardId] = {});
+  if (n) c[v] = n; else delete c[v];
+  if (!Object.keys(c).length) delete S.cards[cardId];
+  save();
+}
+if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+
+/* ---------- IndexedDB cache ---------- */
+const idb = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('mb-cache', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q?.result); t.onerror = () => rej(t.error); }); };
+  return {
+    get: k => tx('readonly', s => s.get(k)).catch(() => undefined),
+    set: (k, v) => tx('readwrite', s => s.put(v, k)).catch(() => {}),
+    clear: () => tx('readwrite', s => s.clear()).catch(() => {}),
+  };
+})();
+const mem = new Map();
+async function cached(key, url, ttl, { force = false } = {}) {
+  const m = mem.get(key);
+  if (!force && m && Date.now() - m.t < ttl) return m.v;
+  const hit = await idb.get(key);
+  if (!force && hit && Date.now() - hit.t < ttl) { mem.set(key, hit); return hit.v; }
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const v = await r.json();
+    const rec = { t: Date.now(), v };
+    mem.set(key, rec); idb.set(key, rec);
+    return v;
+  } catch (e) {
+    if (hit) { mem.set(key, hit); return hit.v; } // stale is better than nothing offline
+    throw e;
+  }
+}
+
+/* ---------- API ---------- */
+async function getSeriesFull() {
+  const list = await cached('series', `${API}/series`, TTL.series);
+  const series = await pool(list.filter(s => !HIDE_SERIES.has(s.id)), 6, s => cached('serie:' + s.id, `${API}/series/${encodeURIComponent(s.id)}`, TTL.series).catch(() => null));
+  return series.filter(Boolean).sort((a, b) => String(b.releaseDate || '').localeCompare(String(a.releaseDate || '')));
+}
+const getSet = (id, force) => cached('set:' + id, `${API}/sets/${encodeURIComponent(id)}`, TTL.set, { force });
+const getCard = (id, force) => cached('card:' + id, `${API}/cards/${encodeURIComponent(id)}`, TTL.card, { force });
+async function getFx() {
+  if (S.settings.fxOverride) return { AUD: +S.settings.fxOverride, EUR: FX_FALLBACK.EUR * (+S.settings.fxOverride / FX_FALLBACK.AUD), date: 'manual', manual: true };
+  try { const j = await cached('fx', FX_URL, TTL.fx); return { AUD: j.rates.AUD, EUR: j.rates.EUR, date: j.date }; }
+  catch { return { ...FX_FALLBACK, date: 'offline estimate', fallback: true }; }
+}
+async function pool(items, n, fn, onEach) {
+  const out = new Array(items.length); let i = 0, done = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; try { out[k] = await fn(items[k], k); } catch { out[k] = null; } done++; onEach && onEach(done, items.length); }
+  }));
+  return out;
+}
+const imgUrl = (base, q = 'low') => base ? `${base}/${q}.webp` : '';
+const logoUrl = base => base ? `${base}.webp` : '';
+
+/* ---------- variants and prices ---------- */
+function variantsFor(cardId, detail, setId) {
+  const list = [];
+  const add = (key, label, custom) => { if (!list.some(v => v.key === key)) list.push({ key, label, custom: !!custom }); };
+  const v = detail?.variants;
+  if (v) BASE_VARIANTS.forEach(k => v[k] && add(k, VLABEL[k]));
+  // second-generation variant data: pick up stamped / patterned versions as extra slots
+  const det = detail?.variants_detailed || detail?.variantsDetailed;
+  if (Array.isArray(det)) for (const d of det) {
+    if (!d || (d.size && d.size !== 'normal')) continue;
+    const base = BASE_VARIANTS.includes(d.type) ? d.type : null;
+    const extras = [d.subtype, ...(d.stamp || [])].filter(Boolean);
+    if (base && !extras.length) { add(base, VLABEL[base]); continue; }
+    const label = [...extras.map(x => String(x).replace(/[-_]/g, ' ')), VLABEL[base] || d.type || ''].join(' ').trim();
+    if (label) add('d:' + slug(label), label.charAt(0).toUpperCase() + label.slice(1));
+  }
+  if (!list.length) add('normal', VLABEL.normal);
+  // set-level pattern rules (e.g. Poké Ball reverse on commons to rares)
+  for (const rule of S.setRules[setId] || []) if (!rule.rarities?.length || rule.rarities.includes(detail?.rarity)) add(rule.key, rule.label, true);
+  for (const c of S.cardCustom[cardId] || []) add(c.key, c.label, true);
+  // never hide something the person owns
+  for (const k of Object.keys(S.cards[cardId] || {})) add(k, VLABEL[k] || S.names[k] || k.replace(/^[cd]:/, '').replace(/-/g, ' '), !VLABEL[k]);
+  return list;
+}
+const tcgKey = k => { const n = k.toLowerCase().replace(/[^a-z0-9]/g, ''); if (n.includes('reverse')) return 'reverse'; if (n.includes('1st') || n.includes('first')) return 'firstEdition'; if (n.includes('holo')) return 'holo'; if (n.includes('normal') || n.includes('unlimited')) return 'normal'; return null; };
+function priceFor(cardId, vkey, detail, fx) {
+  const ov = S.priceOverride[cardId + '|' + vkey];
+  if (ov != null && ov !== '') return { aud: +ov, src: 'manual' };
+  const p = detail?.pricing; if (!p) return null;
+  const tp = () => {
+    const t = p.tcgplayer; if (!t) return null;
+    for (const [k, o] of Object.entries(t)) {
+      if (!o || typeof o !== 'object' || tcgKey(k) !== vkey) continue;
+      const usd = o.marketPrice ?? o.midPrice ?? o.lowPrice;
+      if (usd != null) return { aud: usd * fx.AUD, src: 'TCGplayer', native: usd, unit: 'USD' };
+    }
+    return null;
+  };
+  const cm = () => {
+    const c = p.cardmarket; if (!c) return null;
+    if (!['normal', 'holo', 'reverse'].includes(vkey)) return null;
+    const eur = vkey === 'reverse' ? (c['trend-holo'] ?? c['avg7-holo'] ?? c['avg-holo']) : (c.trend ?? c.avg7 ?? c.avg);
+    if (eur == null || !eur) return null;
+    return { aud: eur / fx.EUR * fx.AUD, src: 'Cardmarket', native: eur, unit: 'EUR' };
+  };
+  return S.settings.source === 'cardmarket' ? (cm() || tp()) : (tp() || cm());
+}
+
+/* ---------- history (daily snapshots kept on this device) ---------- */
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function pushPoint(arr, v, max) { const d = today(); v = Math.round(v * 100) / 100; if (arr.length && arr[arr.length - 1][0] === d) arr[arr.length - 1][1] = v; else arr.push([d, v]); while (arr.length > max) arr.shift(); return arr; }
+function recordPrice(key, v) { if (v == null || isNaN(v)) return; S.ph[key] = pushPoint(S.ph[key] || [], v, 120); }
+function sparkSVG(points, h = 44) {
+  if (!points || points.length < 2) return '';
+  const vs = points.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1, n = points.length - 1;
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${(i / n * 300).toFixed(1)} ${(h - 4 - (p[1] - lo) / span * (h - 8)).toFixed(1)}`).join(' ');
+  const id = 'g' + Math.random().toString(36).slice(2, 7);
+  return `<svg class="spark" viewBox="0 0 300 ${h}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".6" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient></defs><path d="${d}" fill="none" stroke="url(#${id})" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+function deltaSince(points, days) {
+  if (!points || points.length < 2) return null;
+  const cut = new Date(Date.now() - days * DAY); const cs = `${cut.getFullYear()}-${String(cut.getMonth() + 1).padStart(2, '0')}-${String(cut.getDate()).padStart(2, '0')}`;
+  const base = [...points].reverse().find(p => p[0] <= cs) || points[0];
+  const now = points[points.length - 1][1];
+  return { abs: now - base[1], pct: base[1] ? (now - base[1]) / base[1] * 100 : 0, from: base[0] };
+}
+
+/* ---------- set model ---------- */
+function isBase(card, set) { return /^\d+$/.test(card.localId) && parseInt(card.localId, 10) <= (set.cardCount?.official || 0); }
+function computeSet(set, details, fx) {
+  let baseOwned = 0, baseTotal = 0, mOwned = 0, mTotal = 0, value = 0, missingValue = 0;
+  const rows = set.cards.map(c => {
+    const d = details[c.id];
+    const vs = variantsFor(c.id, d, set.id);
+    let ownedAny = false, ownedAll = true, best = null, ownedBest = null;
+    const vrows = vs.map(v => {
+      const q = qty(c.id, v.key), pr = priceFor(c.id, v.key, d, fx);
+      if (q) { ownedAny = true; if (pr) { value += pr.aud * q; if (ownedBest == null || pr.aud > ownedBest) ownedBest = pr.aud; } } else { ownedAll = false; if (pr) missingValue += pr.aud; }
+      if (pr && (best == null || pr.aud > best)) best = pr.aud;
+      mTotal++; if (q) mOwned++;
+      return { ...v, q, pr };
+    });
+    if (isBase(c, set)) { baseTotal++; if (ownedAny) baseOwned++; }
+    return { c, d, vrows, ownedAny, ownedAll, best, ownedBest };
+  });
+  if (!baseTotal) { baseTotal = set.cardCount?.official || rows.length; baseOwned = rows.filter(r => r.ownedAny).length; }
+  return { rows, baseOwned, baseTotal, mOwned, mTotal, value, missingValue };
+}
+const topOf = m => m.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b.ownedBest ?? -1) - (a.ownedBest ?? -1)).slice(0, 5)
+  .map(r => ({ id: r.c.id, name: r.c.name, image: r.c.image, aud: r.ownedBest }));
+function storeSummary(set, m, complete) {
+  const top = topOf(m);
+  S.summaries[set.id] = { name: set.name, logo: set.logo || '', base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: m.value, complete, top, t: Date.now() };
+  if (complete) for (const r of m.rows) for (const v of r.vrows) if (v.q && v.pr && v.pr.src !== 'manual') recordPrice(r.c.id + '|' + v.key, v.pr.aud);
+  save();
+}
+
+/* ---------- routing ---------- */
+let routeToken = 0;
+function route() {
+  // returning from an email sign-in link (fresh load or same tab)
+  if (cloud.enabled && /access_token=|error_description=/.test(location.hash)) {
+    const res = cloud.takeRedirect();
+    if (res?.error) toast('Sign-in failed: ' + res.error);
+    if (res?.ok) cloud.pull().then(() => toast('Signed in. Your collection is backed up.'));
+  }
+  const h = location.hash.replace(/^#\/?/, '');
+  const [p, a] = h.split('/');
+  const tab = p === 'set' ? 'sets' : (p || 'home');
+  document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
+  closeSheet();
+  const tok = ++routeToken;
+  window.scrollTo(0, 0);
+  const r = p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
+  Promise.resolve(r).catch(e => { if (tok === routeToken) view.innerHTML = `<div class="empty">Couldn't load that. ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; });
+}
+addEventListener('hashchange', route);
+
+/* ---------- binder (home) ---------- */
+const startedSets = () => Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-')));
+const artImg = (image, q = 'low', alt = '') => image ? `<img src="${esc(imgUrl(image, q))}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+async function viewBinder(tok) {
+  const sums = startedSets();
+  const totalValue = sums.reduce((a, [, s]) => a + (s.value || 0), 0);
+  const cardsOwned = Object.values(S.cards).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
+  const done = sums.filter(([, s]) => s.master?.[1] && s.master[0] >= s.master[1]).length;
+  if (sums.length) { S.history = pushPoint(S.history || [], totalValue, 400); save(); }
+  const wk = deltaSince(S.history, 7);
+  const fx = await getFx();
+  if (tok !== routeToken) return;
+  const top = sums.flatMap(([, s]) => s.top || []).sort((a, b) => (b.aud ?? -1) - (a.aud ?? -1)).slice(0, 5);
+  const order = [3, 1, 0, 2, 4]; // best card in the middle
+  const fanPos = [[-0.5, 0, 0], [-0.86, -8, 1], [-0.14, 8, 1], [-1.18, -15, 2], [0.18, 15, 2]];
+  const fan = top.length ? `<div class="fan">${order.map(i => top[i] && (() => { const [x, rot, depth] = fanPos[i]; return `<a href="#/set/${encodeURIComponent(top[i].id.replace(/-[^-]+$/, ''))}" data-card="${esc(top[i].id)}" aria-label="${esc(top[i].name)}, open details" class="${i === 0 ? 'mid' : ''}" style="transform:translateX(${x * 100}%) rotate(${rot}deg) translateY(${depth * 14}px);z-index:${5 - depth}"><span class="art foil ${i === 0 ? 'live' : ''}">${artImg(top[i].image, 'high', top[i].name)}</span><span class="cap"><b>${esc(top[i].name)}</b>${top[i].aud != null ? aud(top[i].aud) : ''}</span></a>`; })()).filter(Boolean).join('')}</div>`
+    : `<div class="fan"><div class="fanempty"><div><b>Your best cards land here.</b><br><span class="small">Tick cards in a set or import from Collectr.</span><br><br><a class="btn pri" href="#/sets">Browse sets</a> <a class="btn" href="#/settings">Import</a></div></div></div>`;
+  view.innerHTML = `
+    <div class="hdr"><h1 class="title">Binder</h1></div>
+    <section class="value">
+      <small>Collection value</small>
+      <span class="big num">${aud(totalValue)}</span>
+      ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Daily change shows from tomorrow' : 'Mark cards in a set to see your value'}</span>`}
+      ${sparkSVG((S.history || []).slice(-60))}
+      <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
+    </section>
+    ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
+    ${fan}
+    ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
+    ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
+      ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
+    <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
+  if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
+  view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
+  // sets saved before the redesign have no top cards yet: fill them from cached data, then redraw once
+  const missingTop = sums.filter(([, s]) => !s.top);
+  if (missingTop.length && !viewBinder.filling) {
+    viewBinder.filling = true;
+    await pool(missingTop, 3, async ([id]) => {
+      const set = await getSet(id); const det = {};
+      await Promise.all(set.cards.map(async c => { const hit = await idb.get('card:' + c.id); if (hit) det[c.id] = hit.v; }));
+      S.summaries[id].top = topOf(computeSet(set, det, fx)); save();
+    });
+    viewBinder.filling = false;
+    if (tok === routeToken) viewBinder(tok);
+  }
+}
+function ring(p) {
+  const deg = Math.min(100, p) * 3.6;
+  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(${p >= 100 ? '#ffe66e' : '#7afcff'} ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
+}
+function setRow(id, name, logo, sum, count) {
+  const m = sum?.master, b = sum?.base;
+  const p = m && m[1] ? pct(m[0], m[1]) : 0;
+  const logoEl = `<div class="logo">${logo ? `<img src="${esc(logoUrl(logo))}" alt="" loading="lazy" onerror="this.outerHTML='<span class=ph>${esc(id)}</span>'">` : `<span class="ph">${esc(id)}</span>`}</div>`;
+  return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
+    ${m ? ring(p) : logoEl}
+    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
+    ${m && sum.value ? `<span class="val num">${aud(sum.value)}</span>` : m ? logoEl : ''}</a>`;
+}
+
+/* ---------- all sets ---------- */
+async function viewSets(tok) {
+  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>
+    <input class="field" id="q" type="search" placeholder="Find a set, e.g. Surging Sparks" autocomplete="off" aria-label="Find a set">
+    <div id="serieslist"><p class="loading">Loading sets…</p></div>`;
+  const series = await getSeriesFull();
+  if (tok !== routeToken) return;
+  const box = $('#serieslist');
+  const render = q => {
+    q = normName(q);
+    box.innerHTML = series.map((s, i) => {
+      const sets = [...(s.sets || [])].reverse().filter(x => !q || normName(x.name).includes(q) || x.id.toLowerCase().includes(q));
+      if (!sets.length) return '';
+      return `<details class="serie" ${i < 2 || q ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span>${sets.length} ${sets.length === 1 ? 'set' : 'sets'}</span></summary>
+        <div class="setgrid">${sets.map(x => setRow(x.id, x.name, x.logo, S.summaries[x.id], x.cardCount)).join('')}</div></details>`;
+    }).join('') || '<div class="empty" style="margin-top:20px">No sets match that.</div>';
+  };
+  render('');
+  $('#q').addEventListener('input', e => render(e.target.value));
+}
+
+/* ---------- set view ---------- */
+const VIEWS = ['2', '3', '4', 'list'];
+const setUI = { filter: 'all', sort: 'num', q: '', view: (() => { try { const v = localStorage.getItem('mb-view'); return VIEWS.includes(v) ? v : '2'; } catch { return '2'; } })() };
+const VIEW_ICONS = {
+  '2': '<rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/>',
+  '3': '<rect x="2" y="5" width="5" height="14" rx="1.2"/><rect x="9.5" y="5" width="5" height="14" rx="1.2"/><rect x="17" y="5" width="5" height="14" rx="1.2"/>',
+  '4': '<rect x="1.5" y="6" width="4" height="12" rx="1"/><rect x="7.2" y="6" width="4" height="12" rx="1"/><rect x="12.9" y="6" width="4" height="12" rx="1"/><rect x="18.6" y="6" width="4" height="12" rx="1"/>',
+  list: '<rect x="2" y="4" width="5" height="7" rx="1"/><rect x="2" y="13" width="5" height="7" rx="1"/><path d="M10 6.5h12M10 9h8M10 15.5h12M10 18h8" stroke="currentColor" stroke-width="1.6" fill="none"/>',
+};
+const VIEW_NAMES = { '2': '2 per row', '3': '3 per row', '4': '4 per row', list: 'List' };
+const FILTERS = [
+  ['all', 'All', () => true],
+  ['none', "Don't have", r => !r.ownedAny],
+  ['partial', 'Missing versions', r => r.ownedAny && !r.ownedAll],
+  ['done', 'Complete', r => r.ownedAll],
+];
+const EMPTY = { all: 'No cards in this set yet.', none: "You've got at least one version of every card. Nice.", partial: 'No half-finished cards.', done: 'No cards complete yet. Tap a version under a card to mark it owned.' };
+// short, readable names for the version buttons under each card
+// collector shorthand for versions: N normal, H holo, RH reverse holo, custom ones by initials (Master Ball reverse = MBR)
+function vShort(v) {
+  if (VSHORT[v.key]) return VSHORT[v.key];
+  const words = String(v.label || '').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => w && !/^holo(foil)?$/i.test(w));
+  const ini = words.map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('');
+  return ini.length > 4 ? ini.slice(0, 4) : ini || '?';
+}
+function vName(v) {
+  const base = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse', firstEdition: '1st Ed', wPromo: 'W Promo' }[v.key];
+  if (base) return base;
+  const s = v.label.replace(/\b(reverse holo|reverse|holo|holofoil)\b/gi, '').replace(/\s+/g, ' ').trim();
+  return s.length > 10 ? s.slice(0, 9) + '…' : s || v.label;
+}
+async function viewSet(id, tok) {
+  view.innerHTML = '<p class="loading">Loading set…</p>';
+  const [set, fx] = await Promise.all([getSet(id), getFx()]);
+  if (tok !== routeToken) return;
+  const details = {};
+  await Promise.all(set.cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
+  if (tok !== routeToken) return;
+  const stale = set.cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
+  const heroCard = S.summaries[set.id]?.top?.[0]?.image || set.cards.find(c => c.image && !isBase(c, set))?.image || set.cards.find(c => c.image)?.image;
+  const rel = set.releaseDate ? new Date(set.releaseDate + 'T00:00').toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }) : '';
+  const secret = (set.cardCount?.total ?? 0) - (set.cardCount?.official ?? 0);
+  setUI.q = '';
+
+  view.innerHTML = `
+    <header class="shero">
+      <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
+      <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
+      ${set.logo ? `<img class="slogo" src="${esc(logoUrl(set.logo))}" alt="" onerror="this.remove()">` : ''}
+      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
+      <h1 class="title">${esc(set.name)}</h1>
+    </header>
+    <div class="meters" id="meters"></div>
+    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>How it works</b><br>Each card shows its versions underneath: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap one to mark it owned, tap again to unmark. Tap the card itself for prices and more.<br><span class="small"><b>Base set</b> means one of every numbered card. <b>Master set</b> means every version, including reverse holos and secret rares.</span></div><button class="btn" id="hintok">Got it</button></div>`}
+    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
+    <div class="tools" id="tools">
+      <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card by name or number" autocomplete="off" aria-label="Find a card in this set"></div>
+      <div class="chips" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button class="chip" data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
+    </div>
+    <div class="sortrow" id="tools2"><label class="sortlbl">Sort by <select class="chip" id="sort"><option value="num">Card number</option><option value="price">Price, high to low</option><option value="name">Name, A to Z</option></select></label><button class="chip" id="more">Set options</button></div>
+    <div class="optrow"><span class="sortlbl">Layout</span><div class="viewseg" role="group" aria-label="Layout">${VIEWS.map(v => `<button data-view="${v}" aria-label="${VIEW_NAMES[v]}" title="${VIEW_NAMES[v]}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[v]}</svg></button>`).join('')}</div></div>
+    <div class="grid v${setUI.view}" id="grid"></div>`;
+
+  let model;
+  const draw = () => {
+    model = computeSet(set, details, fx);
+    const bp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
+    $('#meters').innerHTML = `
+      <div class="m"><span class="lbl">Base set</span><b>${bp >= 100 ? '100%' : Math.floor(bp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
+      <div class="m"><span class="lbl">Master set</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
+      <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    $('#grid').className = 'grid v' + setUI.view;
+    for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', b.dataset.view === setUI.view);
+    for (const [k, , fn] of FILTERS) { const b = $(`[data-f="${k}"]`); b.setAttribute('aria-pressed', k === setUI.filter); b.querySelector('.cnt').textContent = ' ' + model.rows.filter(fn).length; }
+    const q = normName(setUI.q), qn = normNum(setUI.q);
+    // a search looks through the whole set, whatever filter is on
+    let rows = q ? model.rows : model.rows.filter(FILTERS.find(f => f[0] === setUI.filter)[2]);
+    if (q) rows = rows.filter(r => normName(r.c.name).includes(q) || (qn && normNum(r.c.localId) === qn));
+    if (setUI.sort === 'price') rows = [...rows].sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
+    if (setUI.sort === 'name') rows = [...rows].sort((a, b) => a.c.name.localeCompare(b.c.name));
+    $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(setUI.q)}”.` : EMPTY[setUI.filter]}</div>`;
+    if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
+  };
+  draw();
+  $('#sort').value = setUI.sort;
+  $('#hintok') && ($('#hintok').onclick = () => { (S.seen ||= {}).setHint = 1; save(); $('#hint').remove(); });
+  view.addEventListener('click', e => {
+    const f = e.target.closest('[data-f]'); if (f) { setUI.filter = f.dataset.f; draw(); }
+    if (e.target.id === 'more') setMenu(set, () => model, draw);
+    const vb = e.target.closest('[data-view]');
+    if (vb && vb.dataset.view !== setUI.view) {
+      setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {}
+      draw();
+      if (setUI.view === '4' && !S.seen?.view4) { (S.seen ||= {}).view4 = 1; save(); toast('4 per row is for browsing. Tap a card to change its versions.'); }
+    }
+  });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); }, 150); });
+  $('#sort').addEventListener('change', e => { setUI.sort = e.target.value; draw(); });
+  $('#grid').addEventListener('click', e => {
+    const pip = e.target.closest('.pip');
+    if (pip) {
+      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, name = pip.dataset.n;
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw();
+      toast(`${before ? 'Removed' : 'Added'} ${name} · ${label}`, () => { setQty(cid, v, before); draw(); });
+      return;
+    }
+    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, set, details, fx, draw);
+  });
+
+  if (stale.length) {
+    let last = 0;
+    await pool(stale, 6, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
+      if (tok !== routeToken) return;
+      $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
+      $('#progbar').style.width = pct(done, total) + '%';
+      if (Date.now() - last > 800 || done === total) { last = Date.now(); if (done === total) stale.length = 0; draw(); }
+    });
+    if (tok === routeToken) { $('#prog').hidden = true; stale.length = 0; draw(); }
+  }
+}
+function cardTile(r) {
+  const { c, vrows } = r;
+  const cls = r.ownedAll ? 'full' : r.ownedAny ? 'some' : 'none';
+  const have = vrows.filter(v => v.q).length;
+  const badge = r.ownedAll ? '<span class="st done" title="Every version owned">✓ All</span>' : r.ownedAny ? `<span class="st" title="${have} of ${vrows.length} versions owned">${have}/${vrows.length}</span>` : '';
+  return `<div class="tile ${cls}">
+    <button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
+    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
+    <div class="dots" aria-hidden="true">${vrows.map(v => `<i class="${v.q ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
+  </div>`;
+}
+
+/* ---------- sheets ---------- */
+const sheet = $('#sheet'), sheetBody = $('#sheet-body');
+let onSheetClose = null;
+function openSheet(html, onClose) { sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30); }
+function closeSheet() { if (sheet.hidden) return; sheet.hidden = true; document.body.style.overflow = ''; const f = onSheetClose; onSheetClose = null; f && f(); }
+sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+async function openCard(cardId, set, details, fx, redraw) {
+  let d = details?.[cardId];
+  if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
+  fx = fx || await getFx();
+  const setId = set?.id || d?.set?.id || cardId.replace(/-[^-]+$/, '');
+  const brief = set?.cards.find(c => c.id === cardId) || d || { id: cardId, name: cardId };
+  const render = () => {
+    const vs = variantsFor(cardId, d, setId);
+    const priced = vs.map(v => ({ v, pr: priceFor(cardId, v.key, d, fx) }));
+    priced.forEach(({ v, pr }) => pr && pr.src !== 'manual' && recordPrice(cardId + '|' + v.key, pr.aud));
+    const main = priced.find(x => qty(cardId, x.v.key) && x.pr) || priced.find(x => x.pr);
+    const hist = main ? S.ph[cardId + '|' + main.v.key] : null;
+    const cm = d?.pricing?.cardmarket;
+    sheetBody.innerHTML = `<div class="cs">
+      <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
+      <h2 id="sheet-title">${esc(brief.name)}</h2>
+      <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
+      ${main && ((hist && hist.length > 1) || (cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key))) ? `<div class="trend"><div class="row"><span>${esc(main.v.label)} price</span><span>${hist && hist.length > 1 ? `since ${esc(new Date(hist[0][0] + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}` : 'history starts today'}</span></div>
+        ${hist && hist.length > 1 ? sparkSVG(hist, 50) : ''}
+        ${cm && (cm.avg30 || cm.avg7) && ['normal', 'holo'].includes(main.v.key) ? `<div class="row" style="margin-top:6px"><span>Cardmarket 7-day avg ${aud((cm.avg7 || 0) / fx.EUR * fx.AUD)}</span><span>30-day ${aud((cm.avg30 || 0) / fx.EUR * fx.AUD)}</span></div>` : ''}</div>` : ''}
+      ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
+        <div class="vr ${q ? 'on' : ''}">
+          <div><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
+          <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
+          <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">−</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">+</button></div>
+          <details ${S.priceOverride[ok] != null ? 'open' : ''}><summary>Set my own price</summary><div class="ovrow"><input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD">
+            ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this version</button>` : ''}</div></details>
+        </div>`; }).join('')}
+      <form class="form" id="addv" style="margin-top:18px"><label>Add another version of this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form>
+      <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(String(d.pricing.tcgplayer.updated).slice(0, 10)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
+    </div>`;
+    save();
+    const big = $('#bigcard'), stage = big.parentElement;
+    const tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
+    stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
+    stage.onpointerleave = () => { big.style.removeProperty('--ry'); big.style.removeProperty('--rx'); big.classList.add('live'); };
+  };
+  if (sheet.hidden) openSheet('', redraw); else onSheetClose = redraw || null;
+  render();
+  const openedFor = cardId; openCard.current = cardId;
+  cloud.priceHistory(cardId).then(rows => {
+    if (!rows?.length) return;
+    const byV = {}; for (const r of rows) (byV[r.variant] ||= []).push(r);
+    for (const [v, list] of Object.entries(byV)) S.ph[cardId + '|' + v] = mergeSeries(S.ph[cardId + '|' + v], list, 365);
+    if (!sheet.hidden && openCard.current === openedFor) render();
+  });
+  sheetBody.onclick = e => {
+    const b = e.target.closest('[data-step]');
+    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop; render(); sheet.querySelector('.sheet-panel').scrollTop = st; }
+    const del = e.target.closest('[data-delv]');
+    if (del) { S.cardCustom[cardId] = (S.cardCustom[cardId] || []).filter(c => c.key !== del.dataset.delv); setQty(cardId, del.dataset.delv, 0); save(); render(); }
+  };
+  sheetBody.onchange = e => { const k = e.target.dataset.ov; if (k) { const val = e.target.value.trim(); if (val === '' || isNaN(+val)) delete S.priceOverride[k]; else S.priceOverride[k] = +(+val).toFixed(2); save(); render(); } };
+  sheetBody.onsubmit = e => {
+    e.preventDefault(); const label = new FormData(e.target).get('label').trim(); if (!label) return;
+    const key = 'c:' + slug(label); S.names[key] = label;
+    (S.cardCustom[cardId] ||= []).some(c => c.key === key) || S.cardCustom[cardId].push({ key, label });
+    save(); render();
+  };
+}
+
+function setMenu(set, getModel, redraw) {
+  const rarities = [...new Set(set.cards.map(c => getModel().rows.find(r => r.c.id === c.id)?.d?.rarity).filter(Boolean))];
+  const rules = S.setRules[set.id] || [];
+  openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 14px">Set options</h2>
+    <div class="panel"><h2>Extra versions for this set</h2>
+      <p class="small">Some sets have extra reverse holo patterns, such as Poké Ball and Master Ball. Add one here and it shows as a new button under every card of the rarities you tick.</p>
+      ${rules.length ? `<ul class="rules">${rules.map(r => `<li>${esc(r.label)} <span class="small">(${r.rarities?.length ? esc(r.rarities.join(', ')) : 'all cards'})</span> <button class="linkbtn" data-delrule="${esc(r.key)}">Remove</button></li>`).join('')}</ul>` : ''}
+      <form class="form" id="rule"><label>Name it<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
+        <div><div class="small" style="margin-bottom:6px">Add it to these rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
+        <button class="btn pri">Add to set</button></form></div>
+    <div class="panel"><h2>Shopping list</h2><p class="small">Copy everything you're missing from this set.</p>
+      <div class="row"><button class="btn" id="copymiss">Copy missing list</button><button class="btn ghost" id="copybase">Base set only</button></div><textarea class="out" id="missout" hidden readonly></textarea></div>
+    <div class="panel"><h2>Refresh</h2><p class="small">Prices refresh daily on their own. Force a reload of this set's card data now.</p><button class="btn" id="refresh">Reload card data</button></div>`, redraw);
+  sheetBody.onclick = async e => {
+    const dr = e.target.closest('[data-delrule]');
+    if (dr) { S.setRules[set.id] = rules.filter(r => r.key !== dr.dataset.delrule); save(); closeSheet(); toast('Extra version removed'); }
+    if (e.target.id === 'copymiss' || e.target.id === 'copybase') {
+      const baseOnly = e.target.id === 'copybase';
+      const lines = getModel().rows.filter(r => !baseOnly || isBase(r.c, set)).flatMap(r => baseOnly ? (r.ownedAny ? [] : [`#${r.c.localId} ${r.c.name}`]) : r.vrows.filter(v => !v.q).map(v => `#${r.c.localId} ${r.c.name} (${v.label})${v.pr ? ' ~' + aud(v.pr.aud) : ''}`));
+      const txt = `${set.name}: missing ${lines.length}\n` + lines.join('\n');
+      const ta = $('#missout'); ta.hidden = false; ta.value = txt;
+      try { await navigator.clipboard.writeText(txt); toast(`Copied ${lines.length} cards`); } catch { ta.select(); toast('Select and copy the list below'); }
+    }
+    if (e.target.id === 'refresh') { e.target.disabled = true; await getSet(set.id, true).catch(() => {}); await pool(set.cards, 6, c => getCard(c.id, true)); closeSheet(); route(); }
+  };
+  sheetBody.onsubmit = e => {
+    e.preventDefault(); const fd = new FormData(e.target); const label = fd.get('label').trim(); if (!label) return;
+    const key = 'c:' + slug(label); S.names[key] = label;
+    (S.setRules[set.id] ||= []).push({ key, label, rarities: fd.getAll('r') });
+    save(); closeSheet(); toast(`Added ${label}`);
+  };
+}
+
+/* ---------- search ---------- */
+async function viewSearch(tok) {
+  view.innerHTML = `<div class="hdr"><h1 class="title">Search</h1></div>
+    <form id="sf" style="margin:0 0 18px"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Pikachu ex" autocomplete="off" aria-label="Card name"></form><div class="grid" id="sres"></div>`;
+  const run = async q => {
+    if (q.length < 2) return;
+    $('#sres').innerHTML = '<p class="loading" style="grid-column:1/-1">Searching…</p>';
+    const res = await cached('search:' + q.toLowerCase(), `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
+    if (tok !== routeToken) return;
+    const list = (res || []).slice(-120).reverse();
+    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="small">${esc(c.id.replace(/-[^-]+$/, ''))}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
+  };
+  $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
+  let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
+  $('#sres').addEventListener('click', e => { const b = e.target.closest('.art'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
+}
+
+/* ---------- CSV import (Collectr) ---------- */
+function parseCSV(text) {
+  text = text.replace(/^﻿/, '');
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(f); f = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += ch;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  const head = (rows.shift() || []).map(h => h.trim());
+  return rows.filter(r => r.some(x => x.trim())).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+}
+const col = (r, ...names) => { for (const n of names) { const k = Object.keys(r).find(k => k.toLowerCase().startsWith(n.toLowerCase())); if (k && r[k] !== '') return r[k]; } return ''; };
+function variantFromCollectr(s) {
+  const n = String(s || '').toLowerCase();
+  if (!n || n === 'normal' || n === 'unlimited') return { key: 'normal' };
+  if (n === 'holofoil' || n === 'holo' || n === 'unlimited holofoil') return { key: 'holo' };
+  if (n === 'reverse holofoil' || n === 'reverse holo') return { key: 'reverse' };
+  if (n.startsWith('1st edition')) return { key: 'firstEdition' };
+  // anything else (Poké Ball / Master Ball patterns, stamps): keep it as its own variant
+  return { key: 'c:' + slug(s), label: s };
+}
+// strip TCGplayer-style prefixes like "SV08: Surging Sparks" or "SWSH12: Silver Tempest"
+const cleanSetName = s => normName(String(s).replace(/^[A-Z0-9]{2,8}:\s*/, ''));
+function matchSet(name, allSets) {
+  const n = cleanSetName(name); if (!n) return null;
+  let hit = allSets.find(s => normName(s.name) === n);
+  if (!hit) hit = allSets.find(s => normName(s.name).replace(/^(scarlet and violet|sword and shield|sun and moon|mega evolution) /, '') === n);
+  if (!hit) { const c = allSets.filter(s => normName(s.name).includes(n) || n.includes(normName(s.name))); if (c.length === 1) hit = c[0]; }
+  return hit || null;
+}
+async function analyseImport(rows, onProg) {
+  const series = await getSeriesFull();
+  const allSets = series.flatMap(s => s.sets || []);
+  const out = { matched: [], unmatched: [], skipped: 0 };
+  const groups = new Map();
+  for (const r of rows) {
+    const cat = col(r, 'Category');
+    const q = parseInt(col(r, 'Quantity') || '1', 10);
+    if ((cat && !/pok/i.test(cat)) || !q || q < 0 || /^true$/i.test(col(r, 'Watchlist'))) { out.skipped++; continue; }
+    const setName = col(r, 'Set');
+    (groups.get(setName) || groups.set(setName, []).get(setName)).push({ r, q });
+  }
+  let gi = 0;
+  for (const [setName, items] of groups) {
+    onProg && onProg(++gi, groups.size, setName);
+    const s = matchSet(setName, allSets);
+    const set = s ? await getSet(s.id).catch(() => null) : null;
+    for (const { r, q } of items) {
+      const name = col(r, 'Product Name', 'Name'), num = col(r, 'Card Number', 'Number'), vari = col(r, 'Variance', 'Printing', 'Variant');
+      const base = { setName, name, num, vari, q, grade: col(r, 'Grade') };
+      if (!set) { out.unmatched.push({ ...base, why: s ? 'Set not available yet' : 'Set not found' }); continue; }
+      const nn = normNum(num), nm = normName(name);
+      let card = nn && set.cards.find(c => normNum(c.localId) === nn && (!nm || normName(c.name) === nm || normName(c.name).startsWith(nm.split(' ')[0])));
+      if (!card && nn) card = set.cards.find(c => normNum(c.localId) === nn);
+      if (!card) card = set.cards.find(c => normName(c.name) === nm);
+      if (!card) { out.unmatched.push({ ...base, why: `Card not in ${set.name}` }); continue; }
+      out.matched.push({ ...base, card: { id: card.id, name: card.name, localId: card.localId }, set: { id: set.id, name: set.name, logo: set.logo }, v: variantFromCollectr(vari) });
+    }
+  }
+  return out;
+}
+function applyImport(res, mode) {
+  if (mode === 'replace') { S.cards = {}; }
+  for (const m of res.matched) {
+    if (m.v.label) { S.names[m.v.key] = m.v.label; (S.cardCustom[m.card.id] ||= []).some(c => c.key === m.v.key) || S.cardCustom[m.card.id].push({ key: m.v.key, label: m.v.label }); }
+    setQty(m.card.id, m.v.key, qty(m.card.id, m.v.key) + m.q);
+    if (!S.summaries[m.set.id]) S.summaries[m.set.id] = { name: m.set.name, logo: m.set.logo || '', base: [0, 0], master: [0, 0], value: 0, t: Date.now() };
+    S.summaries[m.set.id].t = Date.now();
+  }
+  // keep unmatched rows so they can be retried once the database catches up
+  const key = u => [u.setName, u.num, u.name, u.vari].join('|');
+  const have = new Set(S.pending.map(key));
+  for (const u of res.unmatched) if (!have.has(key(u))) S.pending.push(u);
+  save();
+}
+async function retryPending() {
+  if (!S.pending.length) return 0;
+  const rows = S.pending.map(u => ({ Category: 'Pokemon', Set: u.setName, 'Product Name': u.name, 'Card Number': u.num, Variance: u.vari, Quantity: String(u.q), Grade: u.grade || '' }));
+  const res = await analyseImport(rows);
+  S.pending = [];
+  applyImport(res, 'merge');
+  return res.matched.length;
+}
+
+/* ---------- settings ---------- */
+async function viewSettings(tok) {
+  const fx = await getFx();
+  if (tok !== routeToken) return;
+  const nCards = Object.keys(S.cards).length;
+  view.innerHTML = `<div class="hdr"><h1 class="title">Settings</h1></div>
+    <div class="panel"><h2>Import from Collectr</h2>
+      <p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
+      <div class="row"><label class="btn pri" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
+      <div id="impres"></div>
+      ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
+        <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
+    </div>
+    <div class="panel" id="cloudbox"></div>
+    <div class="panel"><h2>Backup file</h2>
+      <p>${cloud.status().signedIn ? 'A file copy of your collection' : `Without cloud backup your collection (${nCards} cards) lives in this browser only. Download a copy now and then`}, to keep or to move to another device.</p>
+      <div class="row"><button class="btn pri" id="exp">Download backup</button><button class="btn" id="copyexp">Copy backup</button><label class="btn" for="impfile">Restore backup</label><input type="file" id="impfile" accept=".json,application/json" hidden></div>
+      <textarea class="out" id="expout" hidden readonly></textarea>
+    </div>
+    <div class="panel"><h2>Prices</h2>
+      <div class="form">
+        <label>Price source<select id="src"><option value="tcgplayer">TCGplayer (US market, USD)</option><option value="cardmarket">Cardmarket (EU market, EUR)</option></select></label>
+        <label>Exchange rate, 1 USD in AUD<input type="number" id="fxo" step="0.0001" min="0.5" max="3" inputmode="decimal" placeholder="${fx.manual ? '' : fx.AUD.toFixed(4) + ' (live)'}" value="${esc(S.settings.fxOverride ?? '')}"></label>
+      </div>
+      <p class="note">No free source offers Australian prices. Values are US (or EU) market prices converted to AUD at the daily rate${fx.date ? ` (${esc(fx.date)})` : ''}. Treat them as a guide. Use a card's manual price when you know the local value.</p>
+    </div>
+    <div class="panel"><h2>Data</h2><p class="small">Card data and images: TCGdex. Exchange rates: Frankfurter. Not affiliated with or endorsed by The Pokémon Company.</p>
+      <div class="row"><button class="btn" id="clrcache">Clear cached card data</button><button class="btn ghost" id="wipe">Delete my collection</button></div></div>`;
+  $('#src').value = S.settings.source;
+  $('#src').onchange = e => { S.settings.source = e.target.value; save(); toast('Price source saved'); };
+  $('#fxo').onchange = e => { const v = parseFloat(e.target.value); S.settings.fxOverride = v > 0 ? v : null; save(); toast(v > 0 ? 'Manual rate saved' : 'Using live rate'); };
+  const renderCloud = () => {
+    const box = $('#cloudbox'); if (!box) return;
+    const st = cloud.status();
+    if (!st.enabled) { box.innerHTML = `<h2>Cloud backup</h2><p class="small">Not set up yet. Once it is, sign in here to back up and sync your collection.</p>`; return; }
+    if (!st.signedIn) {
+      box.innerHTML = `<h2>Cloud backup</h2><p>Sign in to back up your collection and sync it across devices. We'll email you a sign-in link, so there's no password.</p>
+        <form class="form" id="cloudform"><label>Email<input type="email" name="email" required autocomplete="email" inputmode="email" placeholder="you@example.com"></label><button class="btn pri">Email me a sign-in link</button></form><p class="small" id="cloudmsg"></p>`;
+      $('#cloudform').onsubmit = async e => { e.preventDefault(); const b = e.target.querySelector('button'), m = $('#cloudmsg'); b.disabled = true; try { await cloud.sendLink(new FormData(e.target).get('email').trim()); m.textContent = 'Check your email and tap the link on this device. It opens the app signed in.'; } catch (err) { m.textContent = err.message; b.disabled = false; } };
+      return;
+    }
+    const when = st.at ? new Date(st.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not yet';
+    box.innerHTML = `<h2>Cloud backup</h2><p>${st.state === 'syncing' ? 'Syncing…' : st.state === 'error' ? `<span style="color:var(--down)">Last sync failed: ${esc(st.lastErr)}</span>` : `On. Last synced ${esc(when)}.`}</p>
+      <p class="small">Signed in${st.email ? ' as ' + esc(st.email) : ''}. Changes sync a few seconds after you make them.</p>
+      <div class="row"><button class="btn" id="syncnow">Sync now</button><button class="btn ghost" id="signout">Sign out</button></div>`;
+    $('#syncnow').onclick = () => cloud.pull();
+    $('#signout').onclick = e => { if (e.target.dataset.sure) { cloud.signOut(); renderCloud(); toast('Signed out. Your collection stays on this phone.'); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to sign out'; } };
+  };
+  renderCloud(); cloud.onPanel(renderCloud);
+  if (cloud.status().signedIn && !cloud.status().email) cloud.user().then(renderCloud);
+  const backup = () => JSON.stringify({ app: 'master-binder', exported: new Date().toISOString(), ...S, summaries: undefined }, null, 1);
+  $('#exp').onclick = () => {
+    const d = new Date(), name = `master-binder-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([backup()], { type: 'application/json' })), download: name });
+    document.body.append(a); a.click(); a.remove(); toast('Backup downloaded');
+  };
+  $('#copyexp').onclick = async () => { const t = backup(); const ta = $('#expout'); ta.hidden = false; ta.value = t; try { await navigator.clipboard.writeText(t); toast('Backup copied'); } catch { ta.select(); } };
+  $('#impfile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { const j = JSON.parse(await f.text()); if (j.app !== 'master-binder' || typeof j.cards !== 'object') throw new Error('Not a Master Binder backup');
+      const keep = S.summaries; S = Object.assign(blankStore(), j); delete S.app; delete S.exported; S.summaries = keep || {}; save(); toast('Backup restored'); route();
+    } catch (err) { toast(err.message || 'Could not read that file'); }
+  };
+  $('#csvfile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+    const box = $('#impres'); box.innerHTML = '<p class="loading">Reading file…</p>';
+    try {
+      const rows = parseCSV(await f.text());
+      if (!rows.length || !('Set' in rows[0] || Object.keys(rows[0]).some(k => /^set$/i.test(k)))) throw new Error('That file has no Set column. Is it a Collectr export?');
+      const res = await analyseImport(rows, (i, n, s) => { box.innerHTML = `<p class="loading">Matching set ${i} of ${n}: ${esc(s)}…</p>`; });
+      const sets = [...new Map(res.matched.map(m => [m.set.id, m.set.name])).values()];
+      box.innerHTML = `<p><b>${res.matched.length}</b> of ${rows.length} rows matched${sets.length ? ` across ${esc(sets.join(', '))}` : ''}.${res.skipped ? ` ${res.skipped} skipped (zero quantity, watchlist or not Pokémon).` : ''}</p>
+        ${res.unmatched.length ? `<p class="note">${res.unmatched.length} ${res.unmatched.length === 1 ? 'row' : 'rows'} couldn't be matched. ${res.unmatched.length === 1 ? 'It' : 'They'}'ll be kept and retried later, so a brand new set can catch up.</p>
+          <div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Why</th></tr></thead><tbody>${res.unmatched.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Why">${esc(u.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        <div class="row" style="margin-top:12px"><button class="btn pri" id="doimp" ${res.matched.length || res.unmatched.length ? '' : 'disabled'}>Add to my collection</button>${nCards ? '<button class="btn" id="doreplace">Replace my collection</button>' : ''}<button class="btn ghost" id="cancelimp">Cancel</button></div>
+        <p class="small">Add keeps what you already have and adds these quantities on top. Replace clears your current cards first.</p>`;
+      const done = mode => { applyImport(res, mode); toast(`Imported ${res.matched.length} cards`); location.hash = sets.length === 1 ? '#/set/' + encodeURIComponent(res.matched[0].set.id) : '#/'; };
+      $('#doimp').onclick = () => done('merge');
+      $('#doreplace') && ($('#doreplace').onclick = () => { if ($('#doreplace').dataset.sure) done('replace'); else { $('#doreplace').dataset.sure = 1; $('#doreplace').textContent = 'Tap again to replace'; } });
+      $('#cancelimp').onclick = () => { box.innerHTML = ''; };
+    } catch (err) { box.innerHTML = `<p class="note">${esc(err.message || 'Import failed')}</p>`; }
+  };
+  $('#retry') && ($('#retry').onclick = async e => { e.target.disabled = true; const n = await retryPending().catch(() => 0); toast(n ? `Matched ${n} more rows` : 'Still no match. Try again in a few days.'); route(); });
+  $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
+  $('#droppend') && ($('#droppend').onclick = e => { if (e.target.dataset.sure) { S.pending = []; save(); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to discard'; } });
+  $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Cache cleared'); };
+  $('#wipe').onclick = e => { if (e.target.dataset.sure) { S = blankStore(); save(); toast('Collection deleted'); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete everything'; } };
+}
+
+/* ---------- cloud sync (Supabase, optional: off until config.js has a URL and key) ---------- */
+const cloud = (() => {
+  const CFG = window.MB_CONFIG || {};
+  const url = String(CFG.supabaseUrl || '').replace(/\/$/, ''), key = String(CFG.supabaseAnonKey || '');
+  const enabled = !!(url && key);
+  const SK = 'mb.session.v1', SY = 'mb.sync.v1';
+  const read = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+  const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  let sess = read(SK), sync = read(SY) || {}, state = 'idle', lastErr = '', pushT, busy = false;
+  const setSess = s => { sess = s; write(SK, s); };
+  const setSync = s => { sync = { ...sync, ...s }; write(SY, sync); };
+
+  // only the parts that matter decide whether two copies differ; caches and history don't
+  const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
+  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {} }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
+  const snapshot = () => { const { summaries, ...rest } = S; return rest; };
+  const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length;
+
+  function takeRedirect() {
+    const h = location.hash;
+    if (!/access_token=|error_description=/.test(h)) return null;
+    const p = new URLSearchParams(h.replace(/^#\/?/, ''));
+    history.replaceState(null, '', location.pathname + location.search + '#/settings');
+    if (p.get('error_description')) return { error: p.get('error_description').replace(/\+/g, ' ') };
+    setSess({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token'), expires_at: Date.now() + (+p.get('expires_in') || 3600) * 1000 });
+    return { ok: true };
+  }
+  async function token() {
+    if (!sess) return null;
+    if (Date.now() < sess.expires_at - 60e3) return sess.access_token;
+    const r = await fetch(`${url}/auth/v1/token?grant_type=refresh_token`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: sess.refresh_token }) });
+    if (!r.ok) { if (r.status >= 400 && r.status < 500) setSess(null); return null; }
+    const j = await r.json();
+    setSess({ ...sess, access_token: j.access_token, refresh_token: j.refresh_token, expires_at: Date.now() + j.expires_in * 1000 });
+    return sess.access_token;
+  }
+  async function user() {
+    if (sess?.user) return sess.user;
+    const t = await token(); if (!t) return null;
+    const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey: key, Authorization: 'Bearer ' + t } });
+    if (!r.ok) return null;
+    const u = await r.json(); setSess({ ...sess, user: { id: u.id, email: u.email } }); return sess.user;
+  }
+  async function rest(path, opts = {}) {
+    const t = await token(); if (!t) throw new Error('Signed out');
+    const r = await fetch(`${url}/rest/v1/${path}`, { ...opts, headers: { apikey: key, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+    if (!r.ok) throw new Error(`Cloud error ${r.status}`);
+    const txt = await r.text(); return txt ? JSON.parse(txt) : null;
+  }
+  async function sendLink(email) {
+    const r = await fetch(`${url}/auth/v1/otp?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, create_user: true }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.msg || j.error_description || j.message || 'Could not send the sign-in link'); }
+  }
+  function signOut() { setSess(null); setSync({ hash: null, at: null }); state = 'idle'; }
+
+  async function push() {
+    const u = await user(); if (!u) return;
+    const data = snapshot(), h = hash(data);
+    await rest('collections?on_conflict=user_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: u.id, data, updated_at: new Date().toISOString() }) });
+    setSync({ hash: h, at: Date.now() });
+  }
+  function adopt(data) {
+    const keep = S.summaries;
+    S = Object.assign(blankStore(), data); S.summaries = keep || {}; S.settings = Object.assign(blankStore().settings, S.settings || {});
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {}
+    setSync({ hash: hash(S), at: Date.now() });
+  }
+  function combine(a, b) {
+    const out = Object.assign(blankStore(), b, a);
+    out.cards = {};
+    for (const src of [a.cards || {}, b.cards || {}]) for (const [id, vs] of Object.entries(src)) for (const [v, q] of Object.entries(vs)) { const c = out.cards[id] ||= {}; c[v] = Math.max(c[v] || 0, q); }
+    out.cardCustom = { ...(b.cardCustom || {}) };
+    for (const [id, list] of Object.entries(a.cardCustom || {})) { const l = out.cardCustom[id] ||= []; for (const x of list) l.some(y => y.key === x.key) || l.push(x); }
+    out.setRules = { ...(b.setRules || {}) };
+    for (const [id, list] of Object.entries(a.setRules || {})) { const l = out.setRules[id] ||= []; for (const x of list) l.some(y => y.key === x.key) || l.push(x); }
+    out.priceOverride = { ...(b.priceOverride || {}), ...(a.priceOverride || {}) };
+    out.names = { ...(b.names || {}), ...(a.names || {}) };
+    const pk = u => [u.setName, u.num, u.name, u.vari].join('|'), seen = new Set();
+    out.pending = [...(a.pending || []), ...(b.pending || [])].filter(u => !seen.has(pk(u)) && seen.add(pk(u)));
+    return out;
+  }
+  // decide which copy wins; asks only when both sides changed
+  async function pull({ quiet = false } = {}) {
+    if (!enabled || busy || !(await user())) return;
+    busy = true; state = 'syncing';
+    try {
+      const u = await user();
+      const rows = await rest(`collections?select=data,updated_at&user_id=eq.${u.id}`);
+      const local = snapshot(), lh = hash(local);
+      if (!rows?.length) { await push(); state = 'ok'; return; }
+      const cloudData = rows[0].data || {}, ch = hash(cloudData);
+      if (ch === lh) setSync({ hash: lh, at: Date.now() });
+      else if (sync.hash === lh || isEmpty(local)) { adopt(cloudData); toast('Collection updated from the cloud'); route(); }
+      else if (sync.hash === ch) await push();
+      else askConflict(local, cloudData, rows[0].updated_at);
+      state = 'ok'; lastErr = '';
+    } catch (e) { state = 'error'; lastErr = e.message; if (!quiet) toast('Cloud sync failed: ' + e.message); }
+    finally { busy = false; refreshPanel(); }
+  }
+  function askConflict(local, cloudData, at) {
+    const n = d => Object.values(d.cards || {}).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
+    openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 10px">Which collection should I keep?</h2>
+      <p class="sub" style="margin-bottom:14px">This phone and your cloud copy both have changes the other doesn't.</p>
+      <div class="panel"><b>This phone</b><p class="small">${n(local)} cards</p></div>
+      <div class="panel"><b>Cloud copy</b><p class="small">${n(cloudData)} cards · saved ${esc(new Date(at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p></div>
+      <div class="form"><button class="btn pri" data-pick="combine">Combine both (recommended)</button><button class="btn" data-pick="cloud">Use the cloud copy</button><button class="btn" data-pick="local">Keep this phone's copy</button></div>
+      <p class="small" style="margin-top:10px">Combine keeps every card from both, using the higher quantity where they differ.</p>`);
+    sheetBody.onclick = async e => {
+      const p = e.target.closest('[data-pick]')?.dataset.pick; if (!p) return;
+      if (p === 'cloud') adopt(cloudData);
+      if (p === 'combine') adopt(combine(local, cloudData));
+      closeSheet();
+      try { await push(); toast(p === 'cloud' ? 'Using the cloud copy' : p === 'combine' ? 'Combined and synced' : 'Kept this phone’s copy'); } catch (err) { toast('Cloud sync failed: ' + err.message); }
+      route();
+    };
+  }
+  // called after every local save: push real changes a moment later
+  function changed() {
+    if (!enabled || !sess) return;
+    if (hash(snapshot()) === sync.hash) return;
+    clearTimeout(pushT);
+    pushT = setTimeout(async () => { if (busy) return changed(); state = 'syncing'; refreshPanel(); try { await push(); state = 'ok'; lastErr = ''; } catch (e) { state = 'error'; lastErr = e.message; } refreshPanel(); }, 2500);
+  }
+  async function priceHistory(cardId) {
+    if (!enabled || !sess) return null;
+    try { return await rest(`prices?select=day,variant,aud&card_id=eq.${encodeURIComponent(cardId)}&order=day.asc&limit=1000`); } catch { return null; }
+  }
+  async function valueHistory() {
+    if (!enabled || !sess) return null;
+    try { const u = await user(); return await rest(`value_history?select=day,aud&user_id=eq.${u.id}&order=day.asc&limit=1000`); } catch { return null; }
+  }
+  function status() {
+    if (!enabled) return { enabled };
+    return { enabled, signedIn: !!sess, email: sess?.user?.email, state, lastErr, at: sync.at };
+  }
+  let panelHook = null;
+  function refreshPanel() { panelHook && panelHook(); }
+  return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, onPanel: f => { panelHook = f; } };
+})();
+// merge daily cloud points into a local [day, value] series
+function mergeSeries(local, rows, max) {
+  const m = new Map((local || []).map(p => [p[0], p[1]]));
+  const t = today();
+  for (const r of rows || []) if (!(r.day === t && m.has(t))) m.set(r.day, +r.aud);
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-max);
+}
+
+/* ---------- overlay scroll indicator ---------- */
+{
+  const bar = $('#sbar'); let hideT, raf = 0;
+  const place = () => {
+    raf = 0;
+    const vh = innerHeight, dh = document.documentElement.scrollHeight;
+    if (dh <= vh + 2) { bar.classList.remove('show'); return; }
+    const h = Math.max(36, vh * vh / dh), y = scrollY / (dh - vh) * (vh - h);
+    bar.style.height = h + 'px'; bar.style.transform = `translateY(${y}px)`;
+    bar.classList.add('show'); clearTimeout(hideT); hideT = setTimeout(() => bar.classList.remove('show'), 700);
+  };
+  addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(place); }, { passive: true });
+}
+
+/* ---------- start ---------- */
+const signingIn = cloud.enabled && /access_token=/.test(location.hash);
+route();
+if (cloud.enabled) {
+  if (!signingIn) cloud.pull({ quiet: true });
+  let lastPull = Date.now();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastPull > 60e3) { lastPull = Date.now(); cloud.pull({ quiet: true }); } });
+  addEventListener('online', () => cloud.pull({ quiet: true }));
+}
+// quietly retry unmatched imports once a day
+if (S.pending.length && Date.now() - (S.lastRetry || 0) > DAY) { S.lastRetry = Date.now(); save(); retryPending().then(n => n && toast(`${n} imported cards matched now`)).catch(() => {}); }
+if (false) { // preview copy: no service worker, so it can't affect the live app's offline cache
+  // check for a new version on every open, and offer a refresh when it lands
+  const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) toast('New version ready', () => location.reload(), 'Refresh', 15000); });
+}
+}
