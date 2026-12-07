@@ -1,0 +1,26 @@
+name: mon-costs
+on:
+  push:
+    branches: [claude/project-thread-s90sgh]
+    paths: [.github/workflows/probe-dex.yml]
+permissions: { contents: write }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: node scripts/mon-costs.mjs
+      - name: save results to the logo-import branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp out/mon-costs.json /tmp/mon-costs.json
+          git fetch origin logo-import
+          git checkout -q FETCH_HEAD
+          cp /tmp/mon-costs.json mon-costs.json
+          git add mon-costs.json
+          git commit -qm "Gen 1-2 collecting costs"
+          git push origin HEAD:logo-import
