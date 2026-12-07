@@ -677,21 +677,32 @@ async function viewMon(n, tok) {
   }
 }
 
-// segmented tabs: one foil-edged pill sits under the active option and slides when it changes
+// tabs: one highlight sits under the active option and slides when it changes. Each tab group remembers where its
+// highlight was, so it still slides when the screen redraws (Sets to Pokémon, chart ranges, binder sizes, bottom menu)
+const thumbAt = new Map();
+const TRACKS = [['.fseg,.segtabs,.pc-ranges,.pc-vtabs', ':scope>[aria-pressed=true],:scope>[aria-selected=true]', 'seg-thumb'], ['.tabbar', ':scope>a.on', 'nav-glow']];
 function placeThumbs() {
-  document.querySelectorAll('.fseg,.segtabs,.pc-ranges,.pc-vtabs').forEach(track => {
-    const on = track.querySelector(':scope>[aria-pressed=true],:scope>[aria-selected=true]');
-    let th = track.querySelector(':scope>.seg-thumb');
+  for (const [sel, activeSel, cls] of TRACKS) document.querySelectorAll(sel).forEach(track => {
+    const on = track.querySelector(activeSel);
+    let th = track.querySelector(':scope>.' + cls);
     if (!on || !on.offsetWidth) { if (!on) { th?.remove(); track.classList.remove('has-thumb'); } return; }
-    const fresh = !th;
-    if (fresh) { th = document.createElement('i'); th.className = 'seg-thumb instant'; th.setAttribute('aria-hidden', 'true'); track.prepend(th); }
-    th.style.width = on.offsetWidth + 'px'; th.style.transform = `translateX(${on.offsetLeft}px)`;
-    track.classList.add('has-thumb');
-    if (fresh) requestAnimationFrame(() => requestAnimationFrame(() => th.classList.remove('instant')));
+    const key = track.className.replace(/\bhas-thumb\b/, '').trim() + ':' + [...track.children].filter(c => c !== th).map(c => c.textContent.trim()).join('|');
+    const to = { x: on.offsetLeft, w: on.offsetWidth }, from = thumbAt.get(key);
+    thumbAt.set(key, to);
+    const set = (el, r) => { el.style.width = r.w + 'px'; el.style.transform = `translateX(${r.x}px)`; };
+    if (!th) {
+      th = document.createElement('i'); th.className = cls + ' instant'; th.setAttribute('aria-hidden', 'true'); track.prepend(th);
+      set(th, from && (from.x !== to.x || from.w !== to.w) ? from : to);
+      track.classList.add('has-thumb');
+      th.getBoundingClientRect(); // commit the starting point, then slide
+      requestAnimationFrame(() => { th.classList.remove('instant'); set(th, to); });
+      return;
+    }
+    set(th, to); track.classList.add('has-thumb');
   });
 }
 { let q = 0; const kick = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; placeThumbs(); }); };
-  new MutationObserver(kick).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'hidden'] });
+  new MutationObserver(kick).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'hidden', 'class'] });
   addEventListener('resize', kick); document.fonts?.ready.then(kick); }
 /* ---------- routing ---------- */
 let routeToken = 0;
