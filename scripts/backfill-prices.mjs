@@ -29,7 +29,26 @@ await pool(cards, 8, async c => {
   for (const v of d?.variants_detailed || []) { const pid = v?.thirdParty?.tcgplayer; if (pid && (!v.size || v.size === 'standard') && !v.stamp?.length && !byPid.has(pid)) { byPid.set(pid, c); any = true; } }
   if (any) withPid++;
 });
-console.log(`::notice title=mapping::${cards.length} cards, ${withPid} have a TCGplayer id (${Math.round(withPid / cards.length * 100)}%), ${byPid.size} product ids`);
+// cards without an id: match TCGplayer's own set (group) names and card numbers
+const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
+const numOf = x => String(x || '').split('/')[0].replace(/^0+(?=.)/, '').toUpperCase();
+const setByName = new Map(); for (const s of sets) { const k = norm(s.name); setByName.set(k, setByName.has(k) ? null : s); }
+const mappedCards = new Set([...byPid.values()].map(c => c.id));
+const groups = (await getJSON('https://tcgcsv.com/tcgplayer/3/groups'))?.results || [];
+let byName = 0;
+await pool(groups, 4, async g => {
+  const s = setByName.get(norm(String(g.name).replace(/^[A-Z0-9.]+:\s*/, ''))); if (!s) return;
+  const prods = (await getJSON(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`))?.results || [];
+  for (const pr of prods) {
+    if (byPid.has(pr.productId)) continue;
+    const no = (pr.extendedData || []).find(e => e.name === 'Number')?.value; if (!no) continue;
+    const c = (s.cards || []).find(x => numOf(x.localId) === numOf(no)); if (!c) continue;
+    byPid.set(pr.productId, { id: c.id, localId: c.localId, setId: s.id });
+    if (!mappedCards.has(c.id)) { mappedCards.add(c.id); byName++; }
+  }
+});
+withPid = mappedCards.size;
+console.log(`::notice title=mapping::${cards.length} cards (${byName} by set name and number), ${withPid} matched to TCGplayer (${Math.round(withPid / cards.length * 100)}%), ${byPid.size} product ids`);
 
 // 2. exchange rates for the whole year (weekends carry Friday's rate)
 const start = new Date(Date.now() - DAYS * 864e5), end = new Date(Date.now() - 864e5);
