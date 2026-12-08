@@ -71,13 +71,14 @@ h1{font:800 clamp(26px,7.5vw,40px)/1.08 var(--display);letter-spacing:-.03em;mar
 <body>
 <main class="wrap" id="app"><div class="skel"></div></main>
 <script src="config.js"></script>
+<script src="card-images.js"></script>
 <script>
 (async () => {
   const app = document.getElementById('app');
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
   const aud = v => v == null || isNaN(v) ? '–' : (v >= 1000 ? '$' + Math.round(v).toLocaleString('en-AU') : fmt.format(v));
-  const img = (base, q = 'low') => base && /^https:\/\/assets\.tcgdex\.net\//.test(base) ? `<img src="${esc(base)}/${q}.webp" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
+  const img = (base, q = 'low') => base && CardImages.isCardImg(base) ? `<img src="${esc(CardImages.url(base, q))}" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
   const pct = (a, b) => b ? Math.min(100, a / b * 100) : 0;
   const fail = (h, p) => { app.innerHTML = `<div class="empty"><h1>${h}</h1><p>${p}</p></div>`; document.title = 'Master Binder'; };
   const id = new URLSearchParams(location.search).get('s');

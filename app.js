@@ -66,7 +66,9 @@ const idb = (() => {
   };
 })();
 const mem = new Map();
-async function cached(key, url, ttl, { force = false } = {}) {
+// card database answers get fallback pictures for cards it has none for (card-images.js)
+const cached = (key, url, ttl, opts) => cachedRaw(key, url, ttl, opts).then(v => url.startsWith(API) ? CardImages.patch(v) : v);
+async function cachedRaw(key, url, ttl, { force = false } = {}) {
   const m = mem.get(key);
   if (!force && m && Date.now() - m.t < ttl) return m.v;
   const hit = await idb.get(key);
@@ -104,7 +106,7 @@ async function pool(items, n, fn, onEach) {
   }));
   return out;
 }
-const imgUrl = (base, q = 'low') => base ? `${base}/${q}.webp` : '';
+const imgUrl = (base, q = 'low') => CardImages.url(base, q); // card-images.js: TCGdex, or a fallback host for cards TCGdex has no picture of
 const logoUrl = base => base ? `${base}.webp` : '';
 // logos the card database lacks, found once and saved into the app (logos/<set id>.webp)
 const LOCAL_LOGOS = new Set(["2011bw", "2012bw", "2014xy", "2015xy", "2016xy", "2017sm", "2018sm", "2019sm", "2021swsh", "2022swsh", "30th-c", "30th", "bog", "cel25cc", "me06", "rc", "sm3.5", "sm7.5", "sma", "sv05", "sve", "svp", "swsh10tg", "swsh11tg", "swsh12.5gg", "swsh12tg", "swsh4.5sv", "swsh9tg", "tk-ex-latia", "tk-ex-latio", "tk-ex-m", "tk-ex-p", "wp"]);
