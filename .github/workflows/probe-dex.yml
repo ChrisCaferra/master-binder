@@ -4,7 +4,19 @@ on:
     branches: [claude/project-thread-s90sgh]
     paths: [.github/workflows/probe-dex.yml]
 jobs:
+  map:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: node scripts/backfill-prices.mjs
+        env: { MAP_OUT: map.json }
+      - uses: actions/upload-artifact@v4
+        with: { name: map, path: map.json }
   backfill:
+    needs: map
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
@@ -21,10 +33,13 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: map }
       - run: which 7z || sudo apt-get install -y p7zip-full
       - run: node scripts/backfill-prices.mjs
         env:
           DAYS: '365'
+          MAP_IN: map.json
           FROM: ${{ matrix.range[0] }}
           TO: ${{ matrix.range[1] }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

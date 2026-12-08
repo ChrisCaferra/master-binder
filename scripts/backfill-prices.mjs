@@ -21,11 +21,14 @@ async function pool(items, n, fn) { const out = []; let i = 0; await Promise.all
 const ymd = d => d.toISOString().slice(0, 10);
 const brisToday = new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Brisbane' });
 
+let byPid;
+if (process.env.MAP_IN) byPid = new Map(JSON.parse(fs.readFileSync(process.env.MAP_IN, 'utf8')));
+else {
 // 1. TCGplayer product id -> card (set id + card number), from the card database
 const pocket = new Set(((await getJSON(`${API}/series/tcgp`))?.sets || []).map(s => s.id));
 const sets = (await pool(((await getJSON(`${API}/sets`)) || []).filter(s => !pocket.has(s.id)), 6, s => getJSON(`${API}/sets/${encodeURIComponent(s.id)}`))).filter(Boolean);
 const cards = sets.flatMap(s => (s.cards || []).map(c => ({ id: c.id, localId: c.localId, setId: s.id })));
-const byPid = new Map(); let withPid = 0;
+byPid = new Map(); let withPid = 0;
 await pool(cards, 8, async c => {
   const d = await getJSON(`${API}/cards/${encodeURIComponent(c.id)}`); let any = false;
   for (const v of d?.variants_detailed || []) { const pid = v?.thirdParty?.tcgplayer; if (pid && (!v.size || v.size === 'standard') && !v.stamp?.length && !byPid.has(pid)) { byPid.set(pid, c); any = true; } }
@@ -64,6 +67,9 @@ console.log(`::notice title=groups::${groups.length} TCGplayer sets, ${gMatched}
 const unm = sets.map(s => [s.name, (s.cards || []).filter(c => !mappedCards.has(c.id)).length]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
 console.log(`::notice title=unmatched card sets::${unm.slice(0, 40).map(x => x[0] + ' ' + x[1]).join('; ')}`);
 console.log(`::notice title=mapping::${cards.length} cards (${byName} by set name and number), ${withPid} matched to TCGplayer (${Math.round(withPid / cards.length * 100)}%), ${byPid.size} product ids`);
+
+}
+if (process.env.MAP_OUT) { fs.writeFileSync(process.env.MAP_OUT, JSON.stringify([...byPid])); console.log(`wrote ${byPid.size} product ids`); process.exit(0); }
 
 // 2. exchange rates for the whole year (weekends carry Friday's rate)
 const start = new Date(Date.now() - DAYS * 864e5), end = new Date(Date.now() - 864e5);
