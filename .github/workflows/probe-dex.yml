@@ -7,6 +7,16 @@ jobs:
   backfill:
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        range:
+          - [2026-02-28, 2026-04-15]
+          - [2026-04-16, 2026-06-01]
+          - [2026-06-02, 2026-07-18]
+          - [2026-07-19, 2026-09-03]
+          - [2026-09-04, 2026-10-20]
+          - [2026-10-21, 2026-12-07]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -15,6 +25,7 @@ jobs:
       - run: node scripts/backfill-prices.mjs
         env:
           DAYS: '365'
-          FROM: '2026-02-28'
+          FROM: ${{ matrix.range[0] }}
+          TO: ${{ matrix.range[1] }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

@@ -73,7 +73,7 @@ const fxOn = day => { let r = 1.52; for (const [d, v] of fxDays) { if (d > day) 
 
 // 3. each day: download the archive, read Pokémon (category 3) prices, pack per set, save
 const VCODE = s => { const n = String(s || '').toLowerCase(); if (n.includes('reverse')) return 'r'; if (n.includes('1st')) return 'f'; if (n.includes('holo')) return 'h'; if (n.includes('normal') || n.includes('unlimited')) return 'n'; return null; };
-const days = []; for (let t = +start; t <= +end; t += 864e5) { const d = ymd(new Date(t)); if (d < brisToday && d >= (process.env.FROM || '')) days.push(d); }
+const days = []; for (let t = +start; t <= +end; t += 864e5) { const d = ymd(new Date(t)); if (d < brisToday && d >= (process.env.FROM || '') && d <= (process.env.TO || '9999')) days.push(d); }
 let totalRows = 0, totalBytes = 0, matched = 0, seen = 0, failed = [];
 await pool(days, 1, async day => {
   await sleep(2000); // one archive at a time, spaced out, so TCGCSV doesn't throttle us
