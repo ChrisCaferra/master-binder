@@ -73,13 +73,14 @@ const fxOn = day => { let r = 1.52; for (const [d, v] of fxDays) { if (d > day) 
 
 // 3. each day: download the archive, read Pokémon (category 3) prices, pack per set, save
 const VCODE = s => { const n = String(s || '').toLowerCase(); if (n.includes('reverse')) return 'r'; if (n.includes('1st')) return 'f'; if (n.includes('holo')) return 'h'; if (n.includes('normal') || n.includes('unlimited')) return 'n'; return null; };
-const days = []; for (let t = +start; t <= +end; t += 864e5) { const d = ymd(new Date(t)); if (d < brisToday) days.push(d); }
+const days = []; for (let t = +start; t <= +end; t += 864e5) { const d = ymd(new Date(t)); if (d < brisToday && d >= (process.env.FROM || '')) days.push(d); }
 let totalRows = 0, totalBytes = 0, matched = 0, seen = 0, failed = [];
-await pool(days, 3, async day => {
+await pool(days, 1, async day => {
+  await sleep(2000); // one archive at a time, spaced out, so TCGCSV doesn't throttle us
   const dir = `/tmp/bf/${day}`, arc = `${dir}.7z`;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    execFileSync('curl', ['-sfL', '--retry', '3', '-A', UA['User-Agent'], '-o', arc, `https://tcgcsv.com/archive/tcgplayer/prices-${day}.ppmd.7z`]);
+    execFileSync('curl', ['-sfL', '--retry', '5', '--retry-delay', '30', '--retry-all-errors', '-A', UA['User-Agent'], '-o', arc, `https://tcgcsv.com/archive/tcgplayer/prices-${day}.ppmd.7z`]);
     execFileSync('7z', ['x', '-y', `-o${dir}`, arc, `${day}/3/*`, '-r'], { stdio: 'ignore' });
     const root = `${dir}/${day}/3`; const bySet = {};
     for (const g of fs.existsSync(root) ? fs.readdirSync(root) : []) {

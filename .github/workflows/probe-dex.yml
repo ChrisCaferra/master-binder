@@ -1,16 +1,20 @@
-name: archive check
+name: backfill prices
 on:
   push:
     branches: [claude/project-thread-s90sgh]
     paths: [.github/workflows/probe-dex.yml]
 jobs:
-  check:
+  backfill:
     runs-on: ubuntu-latest
+    timeout-minutes: 300
     steps:
-      - run: |
-          for d in 2026-02-27 2026-02-28 2026-03-15 2026-06-01 2026-12-07; do
-            s=$(curl -sI -A 'MasterBinder/1.0' -o /dev/null -w '%{http_code} %{size_download} %{redirect_url}' https://tcgcsv.com/archive/tcgplayer/prices-$d.ppmd.7z)
-            echo "::notice title=$d::$s"; sleep 1
-          done
-          echo "::notice title=last-updated::$(curl -s -A 'MasterBinder/1.0' https://tcgcsv.com/last-updated.txt)"
-          echo "::notice title=archive page::$(curl -s -A 'MasterBinder/1.0' https://tcgcsv.com/archive/ | head -c 600 | tr '\n' ' ')"
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: which 7z || sudo apt-get install -y p7zip-full
+      - run: node scripts/backfill-prices.mjs
+        env:
+          DAYS: '365'
+          FROM: '2026-02-28'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
