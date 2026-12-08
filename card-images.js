@@ -6,7 +6,7 @@
 
   // Whole sets: TCGdex set id -> pokemontcg.io set id. Used only for cards with no TCGdex image.
   // The card number is used as is; ':z' drops leading zeros (H01 -> H1). Every missing card in these sets was checked
-  // to have the same number and name on pokemontcg.io; a card it doesn't have simply falls back to the name label.
+  // to have the same number and name on pokemontcg.io, apart from the few in SKIP.
   const SETS = {
     'swsh12.5gg': 'swsh12pt5gg', swsh12tg: 'swsh12tg', swsh11tg: 'swsh11tg', swsh10tg: 'swsh10tg', swsh9tg: 'swsh9tg',
     'swsh4.5sv': 'swsh45sv', cel25: 'cel25', swshp: 'swshp', smp: 'smp', xyp: 'xyp', hgssp: 'hsp',
@@ -15,6 +15,10 @@
     exu: 'ex10', ecard3: 'ecard3:z', ecard2: 'ecard2:z', bog: 'bp',
     'tk-ex-latia': 'tk1a', 'tk-ex-latio': 'tk1b', 'tk-ex-p': 'tk2a', 'tk-ex-m': 'tk2b',
   };
+
+  // in those sets but not on pokemontcg.io (it answers with a card back, so skip them)
+  const SKIP = new Set(['ecard2-50a', 'ecard2-50b', 'ecard2-74a', 'ecard2-74b', 'ecard2-95a', 'ecard2-95b', 'ecard2-103a', 'ecard2-103b',
+    'exu-?', 'exu-%3F', 'hgssp-HGSS18', 'swshp-SWSH299', 'swshp-SWSH300', 'swshp-SWSH301']);
 
   // Single cards. p: pokemontcg.io set/number, s: scrydex id, t: TCGplayer product id.
   // p: and s: entries also replace a TCGdex image whose file is missing on its server.
@@ -68,7 +72,7 @@
   function altFor(id, localId, hasImage) {
     const v = CARDS[id];
     if (v && (!hasImage || !v.startsWith('t:'))) return base(v);
-    if (hasImage || !id || localId == null) return '';
+    if (hasImage || !id || localId == null || SKIP.has(id)) return '';
     const setId = id.slice(0, id.length - String(localId).length - 1), rule = SETS[setId];
     if (!rule || id !== `${setId}-${localId}`) return '';
     const [ps, z] = rule.split(':');
