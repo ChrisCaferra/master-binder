@@ -703,9 +703,9 @@ async function viewMon(n, tok) {
       if (tok !== routeToken) return;
       $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
       $('#progbar').style.width = pct(done, total) + '%';
-      if (Date.now() - last > 800 || done === total) { last = Date.now(); draw(); }
+      if (Date.now() - last > 800 || done === total) { last = Date.now(); if (done === total) stale.length = 0; draw(); }
     });
-    if (tok === routeToken) { $('#prog').hidden = true; draw(); }
+    if (tok === routeToken) { $('#prog').hidden = true; stale.length = 0; draw(); }
   }
 }
 
