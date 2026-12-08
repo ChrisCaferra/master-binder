@@ -534,7 +534,40 @@ let dexNames = null;
 async function getDex() { if (!dexNames) { try { dexNames = await cached('dexnames:v1', 'pokedex.json', 30 * DAY); } catch { dexNames = []; } } return dexNames; }
 const dexName = n => dexNames?.[n - 1] || `Pokémon #${n}`;
 const dexNo = n => '#' + String(n).padStart(4, '0');
-const getMon = (n, force) => cached('mon:' + n, `${API}/dex-ids/${n}`, TTL.set, { force });
+// which Pokédex numbers a card's name refers to, longest name first so "Porygon-Z" isn't read as Porygon,
+// "Mime Jr." isn't Mr. Mime and "Mewtwo" isn't Mew. Handles owners, regions and suffixes ("Blaine's Growlithe",
+// "Hisuian Growlithe", "Mega Golisopod ex") because it looks for the whole Pokémon name anywhere in the card name.
+const dexKey = s => ' ' + String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/♀/g, ' f ').replace(/♂/g, ' m ').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+let dexKeys = null;
+function dexOfName(name) {
+  if (!dexNames?.length) return [];
+  dexKeys ||= dexNames.map((d, i) => [dexKey(d), i + 1]).sort((a, b) => b[0].length - a[0].length);
+  let s = dexKey(name); const out = [];
+  for (const [k, n] of dexKeys) if (s.includes(k)) { out.push(n); s = s.split(k).join(' | '); }
+  return out;
+}
+// The card database's Pokédex index (dex-ids/<n>) only holds cards it has tagged with a Pokédex number, and new
+// sets often arrive untagged for weeks (Delta Reign landed with none). So also search by name and keep the cards
+// whose name is this Pokémon, and drop the odd card the database tagged with the wrong number.
+async function getMon(n, force) {
+  await getDex();
+  const name = dexNames[n - 1];
+  const word = name ? name.replace(/[♀♂]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).sort((a, b) => b.length - a.length)[0] : '';
+  const [byDex, byName] = await Promise.all([
+    cached('mon:' + n, `${API}/dex-ids/${n}`, TTL.set, { force }).catch(() => null),
+    word ? cached('monname:' + word.toLowerCase(), `${API}/cards?name=${encodeURIComponent(word)}`, TTL.set, { force }).catch(() => null) : null
+  ]);
+  if (!byDex && !byName) throw new Error('offline');
+  const seen = new Set(), cards = [];
+  for (const c of byDex?.cards || []) {
+    const ns = dexOfName(c.name);
+    // tagged with the wrong Pokémon, e.g. a Lapras filed under Magikarp (group cards like "Terapagos & Friends" stay)
+    if (ns.length === 1 && ns[0] !== n && !c.name.includes('&')) continue;
+    seen.add(c.id); cards.push(c);
+  }
+  for (const c of Array.isArray(byName) ? byName : []) if (!seen.has(c.id) && dexOfName(c.name).includes(n)) { seen.add(c.id); cards.push(c); }
+  return { ...(byDex || {}), cards };
+}
 const POPULAR = [25, 6, 133, 197, 94, 151, 384, 249, 448, 150, 143, 700];
 const MONSUM = 'mb-monsum';
 const monSums = () => { try { return JSON.parse(localStorage.getItem(MONSUM)) || {}; } catch { return {}; } };
@@ -987,7 +1020,8 @@ async function openCard(cardId, set, details, fx, redraw) {
   let d = details?.[cardId];
   if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
   fx = fx || await getFx();
-  if (d?.dexId?.length) await getDex();
+  await getDex();
+  if (d && !d.dexId?.length && d.category === 'Pokemon') { const ns = dexOfName(d.name); if (ns.length) d = { ...d, dexId: ns }; } // new sets arrive without Pokédex numbers
   const setId = set?.id || d?.set?.id || cardId.replace(/-[^-]+$/, '');
   const brief = set?.cards.find(c => c.id === cardId) || d || { id: cardId, name: cardId };
   const pc = { v: null, range: '3M' };
