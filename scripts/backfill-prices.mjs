@@ -38,7 +38,7 @@ const setByName = new Map(); for (const s of sets) { const k = norm(s.name); set
 // TCGplayer names its sets like "SM - Cosmic Eclipse", "SWSH01: Sword & Shield Base Set", "EX Delta Species", "SV: Scarlet & Violet Promo Cards"
 const PROMO = { SV: 'SVP', SWSH: 'SWSH', SM: 'SM', XY: 'XY', BW: 'BW', DP: 'DP', HGSS: 'HGSS', ME: 'MEP', MEP: 'MEP' };
 function groupSet(name) {
-  const raw = String(name || ''), pre = (raw.match(/^([A-Z]+)\d*[a-z]?(?:\.\d)?\s*[:\-]/) || [])[1];
+  const raw = String(name || '').replace(/^SM Base Set$/, 'Sun & Moon').replace(/^XY Base Set$/, 'XY').replace(/^Generations: /, ''), pre = (raw.match(/^([A-Z]+)\d*[a-z]?(?:\.\d)?\s*[:\-]/) || raw.match(/^(XY|BW|DP|HGSS|SM|SWSH|SV|ME)\b(?=.*promo)/i) || [])[1]?.toUpperCase();
   const bare = raw.replace(/^[A-Z]+\d*[a-z]?(?:\.\d)?\s*[:\-]\s*/, '');
   if (/promo/i.test(bare) && pre && PROMO[pre]) return setByName.get(norm(PROMO[pre] + ' Black Star Promos')) || null;
   const tries = [bare, bare.replace(/\s*Base Set$/i, ''), bare.replace(/^EX\s+/i, ''), 'EX ' + bare, bare.replace(/^Scarlet & Violet\s+/i, '')];
