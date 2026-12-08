@@ -117,10 +117,12 @@ h1,h2,h3{margin:0}
 .m .lbl{color:var(--ink);font-weight:600;font-size:12.5px;margin-bottom:2px}
 .bar{height:5px;border-radius:5px;background:#22232c;margin-top:8px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--foil);border-radius:5px;transition:width .5s}
-/* loading pill floats over the page so nothing shifts when it goes away */
-.progress{position:fixed;z-index:40;left:50%;top:calc(10px + env(safe-area-inset-top));transform:translateX(-50%);display:flex;gap:10px;align-items:center;
-  font-size:12.5px;font-weight:600;color:var(--ink);background:rgba(20,21,29,.92);backdrop-filter:blur(12px);border:1px solid var(--edge);border-radius:99px;padding:8px 14px;width:max-content;max-width:92vw;box-shadow:0 8px 24px rgba(0,0,0,.4)}
-.progress .bar{width:90px;flex:none;margin:0}
+/* loading: a thin holo line across the top of the screen, so nothing covers the set header and nothing shifts when it goes. The stat tiles shimmer meanwhile */
+.progress{position:fixed;z-index:40;left:0;right:0;top:env(safe-area-inset-top);height:3px;pointer-events:none}
+.progress[hidden]{display:none}
+.progress #progtxt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.progress .bar{height:3px;margin:0;border-radius:0;background:rgba(255,255,255,.06)}
+.progress .bar i{border-radius:0 3px 3px 0;box-shadow:0 0 10px rgba(122,252,255,.6);transition:width .3s}
 /* no native scrollbars: they pop in and out and push the layout sideways. A thin overlay thumb shows only while scrolling */
 html,body,.sheet-panel,.scroll{scrollbar-width:none;-ms-overflow-style:none}
 html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,.scroll::-webkit-scrollbar{display:none;width:0;height:0}
@@ -205,7 +207,7 @@ select.chip option{background:#12131a}
 .stage{perspective:900px;padding:16px 0 4px;display:grid;place-items:center}
 .stage .art{width:min(60vw,240px);border-radius:12px;transform:rotateY(var(--ry,-7deg)) rotateX(var(--rx,4deg));transition:transform .2s;box-shadow:0 30px 60px rgba(122,252,255,.12),0 14px 34px rgba(0,0,0,.7);touch-action:pan-y}
 .cs h2{font:700 23px/1.15 var(--display);letter-spacing:-.02em;margin-top:18px}
-.vr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:12px 14px;margin-top:10px;border-radius:16px;background:var(--glass);border:1px solid var(--edge)}
+.vr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name price' 'name step';gap:4px 12px;align-items:center;padding:12px 14px;margin-top:10px;border-radius:16px;background:var(--glass);border:1px solid var(--edge)}
 .vr.on{border:1px solid transparent;background:linear-gradient(#15161d,#15161d) padding-box,var(--foil) border-box}
 .vr .vn{font-weight:600;font-size:15px}
 .vr .vfull{font-weight:500;font-size:12.5px;color:var(--mute);margin-left:4px}
@@ -469,3 +471,62 @@ textarea.out{border-radius:20px;padding:12px 16px}
   background:var(--foil);filter:blur(16px);opacity:.6}
 .nav-glow.instant{transition:none}
 @media (prefers-reduced-motion:reduce){.nav-glow{transition:none}}
+
+/* ---------- polish pass ---------- */
+/* stat tiles while prices load */
+.shim{display:block;height:.9em;margin:.18em 0;border-radius:6px;background:linear-gradient(90deg,rgba(255,255,255,.06) 0%,rgba(255,255,255,.16) 50%,rgba(255,255,255,.06) 100%) 0 0/200% 100%;animation:shim 1.3s linear infinite}
+.m b .shim{height:1em}
+.m span .shim{height:.8em;margin-top:.35em}
+@keyframes shim{to{background-position:-200% 0}}
+
+/* card sheet version rows: name and source get the full left column, price over the stepper on the right */
+.vr .vname{grid-area:name;min-width:0}
+.vr .vn,.vr .vs{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vr .vp{grid-area:price;justify-self:end}
+.vr .step{grid-area:step}
+.vr .vpl,.vr details{grid-column:1/-1}
+
+/* ticking a version */
+.pip.pop{animation:pop .32s cubic-bezier(.3,1.6,.5,1)}
+.pip.unpop{animation:unpop .22s ease-out}
+@keyframes pop{0%{transform:scale(.82)}60%{transform:scale(1.14)}100%{transform:scale(1)}}
+@keyframes unpop{0%{transform:scale(.9)}100%{transform:scale(1)}}
+.tile.just .art img{animation:unwash .5s ease-out}
+.tile.just .art{animation:lift .5s ease-out}
+@keyframes unwash{from{filter:saturate(.6) brightness(.62) contrast(.92)}}
+@keyframes lift{40%{transform:translateY(-3px)}}
+
+/* set finished */
+.cele{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:24px;background:rgba(6,7,10,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:fadein .25s ease-out}
+.cele.out{opacity:0;transition:opacity .3s}
+.cele-card{display:grid;justify-items:center;gap:6px;max-width:300px;padding:26px 26px 22px;border-radius:26px;text-align:center;border:1.5px solid transparent;background:linear-gradient(#14151c,#14151c) padding-box,var(--foil) border-box;box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 40px rgba(122,252,255,.12);animation:celein .45s cubic-bezier(.3,1.4,.5,1)}
+.cele-card b{font:800 19px/1.25 var(--display);letter-spacing:-.01em;margin-top:6px}
+.cele-card span{font-size:13.5px;color:var(--mute)}
+.cele-ring{width:92px;height:92px;fill:none;stroke:url(#celeg);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.cele-ring circle{stroke-dasharray:100;stroke-dashoffset:100;transform:rotate(-90deg);transform-origin:center;animation:draw .7s .1s ease-out forwards}
+.cele-ring path{stroke-dasharray:100;stroke-dashoffset:100;animation:draw .35s .7s ease-out forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes fadein{from{opacity:0}}
+@keyframes celein{from{transform:scale(.85) translateY(10px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.cele-ring circle,.cele-ring path{stroke-dashoffset:0}}
+
+/* set options: rarity checkboxes as app pills */
+.checks label{cursor:pointer;padding:6px 14px;font-size:13.5px;border-radius:99px}
+.checks input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.checks label:has(input:checked){border:1.5px solid transparent;background:linear-gradient(#17181f,#17181f) padding-box,var(--foil) border-box;font-weight:600}
+.checks label:has(input:checked) span::before{content:"✓ ";color:var(--cyan)}
+.checks label:has(input:focus-visible){outline:2px solid var(--cyan);outline-offset:2px}
+
+/* destructive action sits apart and reads as one */
+.danger-zone{margin-top:18px;padding-top:16px;border-top:1px solid var(--edge)}
+.danger-zone .small{margin:0 0 10px}
+.btn.danger{background:transparent;border:1px solid rgba(255,122,138,.45);color:var(--down)}
+.btn.danger.sure{background:rgba(255,122,138,.14);border-color:var(--down)}
+
+/* dark set logos stay readable on dark rows */
+.setrow .logo img{filter:drop-shadow(0 0 1px rgba(255,255,255,.35)) drop-shadow(0 0 8px rgba(255,255,255,.12))}
+
+/* load errors */
+.empty.err{display:grid;justify-items:center;gap:6px;margin-top:20px}
+.empty.err b{color:var(--ink);font-size:15px}
+.empty.err .btn{margin-top:12px}
