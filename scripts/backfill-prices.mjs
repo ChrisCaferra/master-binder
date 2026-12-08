@@ -35,11 +35,21 @@ await pool(cards, 8, async c => {
 const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
 const numOf = x => String(x || '').split('/')[0].replace(/^0+(?=.)/, '').toUpperCase();
 const setByName = new Map(); for (const s of sets) { const k = norm(s.name); setByName.set(k, setByName.has(k) ? null : s); }
+// TCGplayer names its sets like "SM - Cosmic Eclipse", "SWSH01: Sword & Shield Base Set", "EX Delta Species", "SV: Scarlet & Violet Promo Cards"
+const PROMO = { SV: 'SVP', SWSH: 'SWSH', SM: 'SM', XY: 'XY', BW: 'BW', DP: 'DP', HGSS: 'HGSS', ME: 'MEP', MEP: 'MEP' };
+function groupSet(name) {
+  const raw = String(name || ''), pre = (raw.match(/^([A-Z]+)\d*[a-z]?(?:\.\d)?\s*[:\-]/) || [])[1];
+  const bare = raw.replace(/^[A-Z]+\d*[a-z]?(?:\.\d)?\s*[:\-]\s*/, '');
+  if (/promo/i.test(bare) && pre && PROMO[pre]) return setByName.get(norm(PROMO[pre] + ' Black Star Promos')) || null;
+  const tries = [bare, bare.replace(/\s*Base Set$/i, ''), bare.replace(/^EX\s+/i, ''), 'EX ' + bare, bare.replace(/^Scarlet & Violet\s+/i, '')];
+  for (const t of tries) { const hit = setByName.get(norm(t)); if (hit) return hit; }
+  return null;
+}
 const mappedCards = new Set([...byPid.values()].map(c => c.id));
 const groups = (await getJSON('https://tcgcsv.com/tcgplayer/3/groups'))?.results || [];
 let byName = 0, gMatched = 0; const gMiss = [];
 await pool(groups, 1, async g => { await sleep(150); // TCGCSV asks for about 100 ms between requests
-  const s = setByName.get(norm(String(g.name).replace(/^[A-Z0-9.]+:\s*/, ''))); if (!s) { gMiss.push(g.name); return; } gMatched++;
+  const s = groupSet(g.name); if (!s) { gMiss.push(g.name); return; } gMatched++;
   const prods = (await getJSON(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`))?.results || [];
   for (const pr of prods) {
     if (byPid.has(pr.productId)) continue;
