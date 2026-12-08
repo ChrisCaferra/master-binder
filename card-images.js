@@ -66,6 +66,9 @@
     'tk-xy-p-25': 't:118811', 'tk-xy-p-26': 't:118816', 'tk-xy-p-27': 't:118799', 'tk-xy-p-28': 't:118814', 'tk-xy-p-29': 't:118809', 'tk-xy-p-30': 't:118820',
   };
 
+  // pokemontcg.io has no large scan of these (it answers with a card back)
+  const NO_HIRES = new Set(['xyp/XY39', 'xyp/XY46', 'xyp/XY68'].map(x => PT + x));
+
   const base = v => v.startsWith('p:') ? PT + v.slice(2) : v.startsWith('s:') ? SX + v.slice(2) : v.startsWith('t:') ? TP + v.slice(2) : '';
 
   // the fallback base for a card, or '' when there is none
@@ -90,7 +93,7 @@
   // picture URL for a card image base, whichever host it is on
   function url(b, q = 'low') {
     if (!b) return '';
-    if (b.startsWith(PT)) return b + (q === 'high' ? '_hires' : '') + '.png';
+    if (b.startsWith(PT)) return b + (q === 'high' && !NO_HIRES.has(b) ? '_hires' : '') + '.png';
     if (b.startsWith(SX)) return b + (q === 'high' ? '/large' : '/small');
     if (b.startsWith(TP)) return b + '_in_400x400.jpg';
     return `${b}/${q}.webp`;
