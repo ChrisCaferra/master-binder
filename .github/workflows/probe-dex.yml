@@ -15,6 +15,6 @@ jobs:
       - run: node scripts/backfill-prices.mjs
         env:
           DRY: '1'
-          DAYS: '2'
+          DAYS: '1'
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

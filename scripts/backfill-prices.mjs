@@ -35,9 +35,9 @@ const numOf = x => String(x || '').split('/')[0].replace(/^0+(?=.)/, '').toUpper
 const setByName = new Map(); for (const s of sets) { const k = norm(s.name); setByName.set(k, setByName.has(k) ? null : s); }
 const mappedCards = new Set([...byPid.values()].map(c => c.id));
 const groups = (await getJSON('https://tcgcsv.com/tcgplayer/3/groups'))?.results || [];
-let byName = 0;
+let byName = 0, gMatched = 0; const gMiss = [];
 await pool(groups, 4, async g => {
-  const s = setByName.get(norm(String(g.name).replace(/^[A-Z0-9.]+:\s*/, ''))); if (!s) return;
+  const s = setByName.get(norm(String(g.name).replace(/^[A-Z0-9.]+:\s*/, ''))); if (!s) { gMiss.push(g.name); return; } gMatched++;
   const prods = (await getJSON(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`))?.results || [];
   for (const pr of prods) {
     if (byPid.has(pr.productId)) continue;
@@ -48,6 +48,9 @@ await pool(groups, 4, async g => {
   }
 });
 withPid = mappedCards.size;
+console.log(`::notice title=groups::${groups.length} TCGplayer sets, ${gMatched} matched by name. Unmatched sample: ${gMiss.slice(0, 40).join('; ')}`);
+const unm = sets.map(s => [s.name, (s.cards || []).filter(c => !mappedCards.has(c.id)).length]).filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+console.log(`::notice title=unmatched card sets::${unm.slice(0, 40).map(x => x[0] + ' ' + x[1]).join('; ')}`);
 console.log(`::notice title=mapping::${cards.length} cards (${byName} by set name and number), ${withPid} matched to TCGplayer (${Math.round(withPid / cards.length * 100)}%), ${byPid.size} product ids`);
 
 // 2. exchange rates for the whole year (weekends carry Friday's rate)
