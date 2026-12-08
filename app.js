@@ -590,7 +590,7 @@ function monRow(n, sum) {
 }
 async function viewMons(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('mons')}
-    <input class="field" id="q" type="search" placeholder="Find a Pokémon, e.g. Gengar or 94" autocomplete="off" aria-label="Find a Pokémon by name or Pokédex number">
+    <input class="field" id="q" type="search" placeholder="Name or number, e.g. Gengar" autocomplete="off" aria-label="Find a Pokémon by name or Pokédex number">
     <div id="monlist"><p class="loading">Loading Pokédex…</p></div>`;
   const dex = await getDex();
   if (tok !== routeToken) return;
@@ -655,11 +655,7 @@ async function viewMon(n, tok) {
   const order = (a, b) => a.c.o - b.c.o || (parseInt(a.c.localId, 10) || 0) - (parseInt(b.c.localId, 10) || 0) || String(a.c.localId).localeCompare(String(b.c.localId));
   const draw = () => {
     model = computeSet(pseudo, details, fx);
-    const cp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
-    $('#meters').innerHTML = `
-      <div class="m"><span class="lbl">Cards</span><b>${cp >= 100 ? '100%' : Math.floor(cp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${cp}%"></i></div></div>
-      <div class="m"><span class="lbl">Every version</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
-      <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    $('#meters').innerHTML = metersHTML(model, stale.length > 0, 'Cards', 'Every version');
     $('#grid').className = 'grid v' + setUI.view;
     { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
       lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
@@ -687,15 +683,15 @@ async function viewMon(n, tok) {
       save(); $('#follow').outerHTML = followBtn(); draw();
     }
     const vb = e.target.closest('[data-view]');
-    if (vb && vb.dataset.view !== setUI.view) { setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {} draw(); toast(VIEW_NAMES[setUI.view]); }
+    if (vb && vb.dataset.view !== setUI.view) { setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {} draw(); toast(VIEW_NAMES[setUI.view], null, undefined, 1200); }
   });
   let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { monUI.q = e.target.value.trim(); draw(); }, 150); });
   $('#sort').addEventListener('change', e => { monUI.sort = e.target.value; draw(); });
   $('#grid').addEventListener('click', e => {
     const pip = e.target.closest('.pip');
     if (pip) {
-      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, nm = pip.dataset.n;
-      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw();
+      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, nm = pip.dataset.n, anyBefore = !pip.closest('.tile')?.classList.contains('none');
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw(); popPip(cid, v, anyBefore);
       toast(`${before ? 'Removed' : 'Added'} ${nm} · ${label}`, () => { setQty(cid, v, before); draw(); });
       return;
     }
@@ -757,7 +753,13 @@ function route() {
   const tok = ++routeToken;
   window.scrollTo(0, 0);
   const r = p === 'mon' && a ? viewMon(decodeURIComponent(a), tok) : p === 'mons' ? viewMons(tok) : p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
-  Promise.resolve(r).catch(e => { if (tok === routeToken) view.innerHTML = `<div class="empty">Couldn't load that. ${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Try again</button></div>`; });
+  Promise.resolve(r).catch(e => {
+    if (tok !== routeToken) return;
+    console.warn(e);
+    const off = navigator.onLine === false;
+    view.innerHTML = `<div class="empty err"><b>${off ? "You're offline" : "That didn't load"}</b><span>${off ? "Sets and cards you've opened before still work. Reconnect for the rest." : 'The card database might be busy. Give it another go in a moment.'}</span><button class="btn pri" id="retry">Try again</button></div>`;
+    $('#retry').onclick = () => route();
+  });
 }
 addEventListener('hashchange', route);
 
@@ -937,14 +939,12 @@ async function viewSet(id, tok) {
     </div>
     <div class="grid v${setUI.view}" id="grid"></div>`;
 
-  let model;
+  let model, wasDone = null;
   const draw = () => {
     model = computeSet(set, details, fx);
-    const bp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal);
-    $('#meters').innerHTML = `
-      <div class="m"><span class="lbl">Base set</span><b>${bp >= 100 ? '100%' : Math.floor(bp) + '%'}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
-      <div class="m"><span class="lbl">Master set</span><b>${mp >= 100 ? '100%' : Math.floor(mp) + '%'}</b><span class="num">${model.mOwned} / ${model.mTotal}</span><div class="bar"><i style="width:${mp}%"></i></div></div>
-      <div class="m"><span class="lbl">You own</span><b class="num">${model.value >= 1000 ? '$' + Math.round(model.value).toLocaleString('en-AU') : aud(model.value)}</b><span class="num">${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go</span><div class="bar"><i style="width:${model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0}%"></i></div></div>`;
+    $('#meters').innerHTML = metersHTML(model, stale.length > 0);
+    const done = { base: model.baseOwned >= model.baseTotal && model.baseTotal > 0, master: model.mOwned >= model.mTotal && model.mTotal > 0 };
+    if (!stale.length) { if (wasDone && !wasDone.master && done.master) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`); else if (wasDone && !wasDone.base && done.base) celebrate(`${set.name} base set complete`, `All ${model.baseTotal} numbered cards. On to the master set.`); wasDone = done; }
     $('#grid').className = 'grid v' + setUI.view;
     { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
       lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
@@ -968,7 +968,7 @@ async function viewSet(id, tok) {
     const vb = e.target.closest('[data-view]');
     if (vb && vb.dataset.view !== setUI.view) {
       setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {}
-      draw(); toast(VIEW_NAMES[setUI.view]);
+      draw(); toast(VIEW_NAMES[setUI.view], null, undefined, 1200);
     }
   });
   let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); }, 150); });
@@ -976,8 +976,8 @@ async function viewSet(id, tok) {
   $('#grid').addEventListener('click', e => {
     const pip = e.target.closest('.pip');
     if (pip) {
-      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, name = pip.dataset.n;
-      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw();
+      const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, name = pip.dataset.n, anyBefore = !pip.closest('.tile')?.classList.contains('none');
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw(); popPip(cid, v, anyBefore);
       toast(`${before ? 'Removed' : 'Added'} ${name} · ${label}`, () => { setQty(cid, v, before); draw(); });
       return;
     }
@@ -995,6 +995,33 @@ async function viewSet(id, tok) {
     if (tok === routeToken) { $('#prog').hidden = true; stale.length = 0; draw(); }
   }
 }
+// the three stat tiles on a set or Pokémon page. Until every card's versions and prices are in, the numbers that depend on them shimmer instead of jumping about
+const money = v => v >= 1000 ? '$' + Math.round(v).toLocaleString('en-AU') : aud(v);
+const shim = w => `<i class="shim" style="width:${w}" aria-hidden="true"></i>`;
+function metersHTML(model, loading, l1 = 'Base set', l2 = 'Master set') {
+  const bp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal), pc = p => p >= 100 ? '100%' : Math.floor(p) + '%';
+  const vw = model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0;
+  return `
+      <div class="m"><span class="lbl">${l1}</span><b>${pc(bp)}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
+      <div class="m ${loading ? 'busy' : ''}" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">${l2}</span><b>${loading ? shim('52%') : pc(mp)}</b><span class="num">${loading ? shim('70%') : `${model.mOwned} / ${model.mTotal}`}</span><div class="bar"><i style="width:${loading ? 0 : mp}%"></i></div></div>
+      <div class="m ${loading ? 'busy' : ''}" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">You own</span><b class="num">${loading ? shim('64%') : money(model.value)}</b><span class="num">${loading ? shim('80%') : `${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go`}</span><div class="bar"><i style="width:${loading ? 0 : vw}%"></i></div></div>`;
+}
+// after a tick the grid is redrawn, so find the new button and play the small pop on it
+function popPip(cid, v, wasOwnedAny) {
+  const pip = document.querySelector(`.pip[data-id="${CSS.escape(cid)}"][data-v="${CSS.escape(v)}"]`); if (!pip) return;
+  pip.classList.add(pip.classList.contains('on') ? 'pop' : 'unpop');
+  const tile = pip.closest('.tile'); if (tile && !wasOwnedAny && !tile.classList.contains('none')) tile.classList.add('just');
+}
+// a short moment when a base or master set is finished
+function celebrate(title, sub) {
+  document.querySelector('.cele')?.remove();
+  const el = document.createElement('div'); el.className = 'cele'; el.setAttribute('role', 'status');
+  el.innerHTML = `<div class="cele-card"><svg class="cele-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="celeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".55" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient></defs><circle cx="60" cy="60" r="50" pathLength="100"/><path d="M40 61l14 14 27-29" pathLength="100"/></svg><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
+  document.body.append(el);
+  if (navigator.vibrate) navigator.vibrate([12, 60, 18]);
+  const bye = () => { el.classList.add('out'); setTimeout(() => el.remove(), 300); };
+  el.addEventListener('click', bye); setTimeout(bye, 3200);
+}
 function cardTile(r) {
   const { c, vrows } = r;
   const cls = r.ownedAll ? 'full' : r.ownedAny ? 'some' : 'none';
@@ -1002,7 +1029,7 @@ function cardTile(r) {
   const badge = r.ownedAll ? '<span class="st done" title="Every version owned">✓ All</span>' : r.ownedAny ? `<span class="st" title="${have} of ${vrows.length} versions owned">${have}/${vrows.length}</span>` : '';
   return `<div class="tile ${cls}">
     <button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
-    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr">${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
+    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr" ${r.best != null && r.vrows.length > 1 ? 'title="Highest priced version"' : ''}>${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
     ${c.setName ? `<div class="sn" title="${esc(c.setName)} #${esc(c.localId)}">${esc(c.setName)} · #${esc(c.localId)}</div>` : ''}
     <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
   </div>`;
@@ -1029,7 +1056,8 @@ async function openCard(cardId, set, details, fx, redraw) {
     const vs = variantsFor(cardId, d, setId);
     const priced = vs.map(v => ({ v, pr: priceFor(cardId, v.key, d, fx) }));
     priced.forEach(({ v, pr }) => pr && pr.src !== 'manual' && recordPrice(cardId + '|' + v.key, pr.aud));
-    const main = priced.find(x => qty(cardId, x.v.key) && x.pr) || priced.find(x => x.pr);
+    const top = list => list.filter(x => x.pr).sort((a, b) => b.pr.aud - a.pr.aud)[0];
+    const main = top(priced.filter(x => qty(cardId, x.v.key))) || top(priced); // the grid shows the highest priced version, so open the chart on that one
     const hist = main ? S.ph[cardId + '|' + main.v.key] : null;
     const cm = d?.pricing?.cardmarket;
     sheetBody.innerHTML = `<div class="cs">
@@ -1044,7 +1072,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       ${main ? `<div class="pchart" id="pchart"></div>` : ''}
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
         <div class="vr ${q ? 'on' : ''}">
-          <div><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit} ${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
+          <div class="vname"><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit === 'USD' ? 'US$' : pr.unit === 'EUR' ? '€' : pr.unit + ' '}${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
           <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
           ${(() => { const pd = S.paid[ok]; if (!pd || (pd.paid == null && (!pd.grade || pd.grade === 'Raw'))) return ''; const pl = pd.paid != null && pr ? pr.aud - pd.paid : null; const c = pl == null || Math.abs(pl) < 0.005 ? 'flat' : pl > 0 ? 'up' : 'down';
             return `<div class="vpl">${pd.grade && pd.grade !== 'Raw' ? `<span class="grade">${esc(pd.grade)}</span>` : ''}${pd.paid != null ? `<span>Paid ${aud(pd.paid)}</span>` : ''}${pl != null ? `<span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(pl))}${pd.paid ? ` (${Math.abs(pl / pd.paid * 100).toFixed(0)}%)` : ''}${q > 1 ? ' each' : ''}</span>` : ''}${pd.grade && pd.grade !== 'Raw' && S.priceOverride[ok] == null ? '<span class="small">Graded: set your own price for a true value</span>' : ''}</div>`; })()}
@@ -1117,7 +1145,7 @@ function setMenu(set, getModel, redraw) {
       <p class="small">Some sets have extra reverse holo patterns, such as Poké Ball and Master Ball. Add one here and it shows as a new button under every card of the rarities you tick.</p>
       ${rules.length ? `<ul class="rules">${rules.map(r => `<li>${esc(r.label)} <span class="small">(${r.rarities?.length ? esc(r.rarities.join(', ')) : 'all cards'})</span> <button class="linkbtn" data-delrule="${esc(r.key)}">Remove</button></li>`).join('')}</ul>` : ''}
       <form class="form" id="rule"><label>Name it<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
-        <div><div class="small" style="margin-bottom:6px">Add it to these rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}> ${esc(r)}</label>`).join('')}</div></div>
+        <div><div class="small" style="margin-bottom:6px">Add it to these rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}><span>${esc(r.charAt(0).toUpperCase() + r.slice(1).toLowerCase())}</span></label>`).join('')}</div></div>
         <button class="btn pri">Add to set</button></form></div>
     <div class="panel"><h2>Share this set</h2><p class="small">Send friends a read-only page showing what you have and what you still need.</p><button class="btn pri" id="shareset">Share ${esc(set.name)}</button></div>
     <div class="panel"><h2>Shopping list</h2><p class="small">Copy everything you're missing from this set.</p>
@@ -1147,7 +1175,7 @@ function setMenu(set, getModel, redraw) {
 /* ---------- search ---------- */
 async function viewSearch(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Search</h1></div>
-    <form id="sf" class="srow"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Pikachu ex" autocomplete="off" aria-label="Card name"><button type="button" class="iconbtn scanbtn" id="scan" aria-label="Scan a card with your camera" title="Scan a card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8.5" y="7" width="7" height="10" rx="1.2"/></svg></button></form>
+    <form id="sf" class="srow"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Mew ex" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Card name"><button type="button" class="iconbtn scanbtn" id="scan" aria-label="Scan a card with your camera" title="Scan a card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8.5" y="7" width="7" height="10" rx="1.2"/></svg></button></form>
     ${S.seen?.scanHint ? '' : `<button class="scancta" id="scancta"><b>Price check a card with your camera</b><span>Scan it in a store, even if you don't know the set.</span></button>`}<div class="grid" id="sres"></div>`;
   $('#scan').onclick = () => openScanner();
   $('#scancta') && ($('#scancta').onclick = () => { (S.seen ||= {}).scanHint = 1; save(); openScanner(); });
@@ -1156,8 +1184,13 @@ async function viewSearch(tok) {
     $('#sres').innerHTML = '<p class="loading" style="grid-column:1/-1">Searching…</p>';
     const res = await cached('search:' + q.toLowerCase(), `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
     if (tok !== routeToken) return;
-    const list = (res || []).slice(-120).reverse();
-    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="small">${esc(c.id.replace(/-[^-]+$/, ''))}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
+    const setIx = await setIndex().catch(() => ({}));
+    if (tok !== routeToken) return;
+    const num = id => parseInt(String(id).replace(/^\D+/, ''), 10) || 0;
+    const list = (res || []).map(c => ({ ...c, setId: cardSetId(c) }))
+      .sort((a, b) => (setIx[b.setId]?.o ?? -1) - (setIx[a.setId]?.o ?? -1) || num(a.localId) - num(b.localId))
+      .slice(0, 120).map(c => ({ ...c, setName: setIx[c.setId]?.name || c.setName }));
+    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn" title="${esc(c.setName || c.setId)} #${esc(c.localId)}">${esc(c.setName || c.setId)}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
   };
   $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
   let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
@@ -1416,7 +1449,8 @@ async function viewSettings(tok) {
       <p class="note">No free source offers Australian prices. Values are US (or EU) market prices converted to AUD at the daily rate${fx.date ? ` (${esc(fx.date)})` : ''}. Treat them as a guide. Use a card's manual price when you know the local value.</p>
     </div>
     <div class="panel"><h2>Data</h2><p class="small">Card data and images: TCGdex. Exchange rates: Frankfurter. Not affiliated with or endorsed by The Pokémon Company.</p>
-      <div class="row"><button class="btn" id="clrcache">Clear cached card data</button><button class="btn ghost" id="wipe">Delete my collection</button></div></div>`;
+      <div class="row"><button class="btn" id="clrcache">Clear cached card data</button></div>
+      <div class="danger-zone"><p class="small">Removes every card, want and price you've entered from this device.</p><button class="btn danger" id="wipe">Delete my collection</button></div></div>`;
   $('#src').value = S.settings.source;
   $('#src').onchange = e => { S.settings.source = e.target.value; save(); toast('Price source saved'); };
   $('#fxo').onchange = e => { const v = parseFloat(e.target.value); S.settings.fxOverride = v > 0 ? v : null; save(); toast(v > 0 ? 'Manual rate saved' : 'Using live rate'); };
@@ -1476,7 +1510,12 @@ async function viewSettings(tok) {
   $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
   $('#droppend') && ($('#droppend').onclick = e => { if (e.target.dataset.sure) { S.pending = []; save(); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to discard'; } });
   $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Cache cleared'); };
-  $('#wipe').onclick = e => { if (e.target.dataset.sure) { S = blankStore(); save(); toast('Collection deleted'); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to delete everything'; } };
+  let wipeT;
+  $('#wipe').onclick = e => {
+    const b = e.currentTarget;
+    if (b.dataset.sure) { clearTimeout(wipeT); const prev = S; S = blankStore(); save(); route(); toast('Collection deleted', () => { S = prev; save(); route(); toast('Collection restored'); }, 'Undo', 8000); }
+    else { b.dataset.sure = 1; b.textContent = 'Tap again to delete everything'; b.classList.add('sure'); wipeT = setTimeout(() => { delete b.dataset.sure; b.textContent = 'Delete my collection'; b.classList.remove('sure'); }, 4000); }
+  };
 }
 
 /* ---------- cloud sync (Supabase, optional: off until config.js has a URL and key) ---------- */
