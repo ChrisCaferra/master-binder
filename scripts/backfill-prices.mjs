@@ -5,7 +5,7 @@
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 const URL_ = (process.env.SUPABASE_URL || '').replace(/\/$/, ''), KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const DRY = process.env.DRY === '1', DAYS = +(process.env.DAYS || 365);
+const DRY = process.env.DRY === '1', DAYS = +(process.env.DAYS ?? 365);
 const API = 'https://api.tcgdex.net/v2/en';
 const H = { apikey: KEY, 'Content-Type': 'application/json', ...(KEY.startsWith('eyJ') ? { Authorization: `Bearer ${KEY}` } : {}) };
 async function db(path, opts = {}) {
@@ -14,7 +14,9 @@ async function db(path, opts = {}) {
   if (!r.ok) throw new Error(`${opts.method || 'GET'} ${path.split('?')[0]}: ${r.status} ${await r.text()}`);
   return r.status === 204 ? null : r.json().catch(() => null);
 }
-async function getJSON(url, tries = 3) { for (let i = 0; i < tries; i++) { try { const r = await fetch(url); if (r.ok) return r.json(); if (r.status === 404) return null; } catch {} await new Promise(res => setTimeout(res, 1500 * (i + 1))); } return null; }
+const UA = { 'User-Agent': 'MasterBinder/1.0 (personal collection tracker; one-off backfill)' };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function getJSON(url, tries = 3) { for (let i = 0; i < tries; i++) { try { const r = await fetch(url, { headers: UA }); if (r.ok) return r.json(); if (r.status === 404) return null; } catch {} await new Promise(res => setTimeout(res, 1500 * (i + 1))); } return null; }
 async function pool(items, n, fn) { const out = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } })); return out; }
 const ymd = d => d.toISOString().slice(0, 10);
 const brisToday = new Date().toLocaleDateString('en-CA', { timeZone: 'Australia/Brisbane' });
@@ -36,7 +38,7 @@ const setByName = new Map(); for (const s of sets) { const k = norm(s.name); set
 const mappedCards = new Set([...byPid.values()].map(c => c.id));
 const groups = (await getJSON('https://tcgcsv.com/tcgplayer/3/groups'))?.results || [];
 let byName = 0, gMatched = 0; const gMiss = [];
-await pool(groups, 4, async g => {
+await pool(groups, 1, async g => { await sleep(150); // TCGCSV asks for about 100 ms between requests
   const s = setByName.get(norm(String(g.name).replace(/^[A-Z0-9.]+:\s*/, ''))); if (!s) { gMiss.push(g.name); return; } gMatched++;
   const prods = (await getJSON(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`))?.results || [];
   for (const pr of prods) {
@@ -67,7 +69,7 @@ await pool(days, 3, async day => {
   const dir = `/tmp/bf/${day}`, arc = `${dir}.7z`;
   try {
     fs.mkdirSync(dir, { recursive: true });
-    execFileSync('curl', ['-sfL', '--retry', '3', '-o', arc, `https://tcgcsv.com/archive/tcgplayer/prices-${day}.ppmd.7z`]);
+    execFileSync('curl', ['-sfL', '--retry', '3', '-A', UA['User-Agent'], '-o', arc, `https://tcgcsv.com/archive/tcgplayer/prices-${day}.ppmd.7z`]);
     execFileSync('7z', ['x', '-y', `-o${dir}`, arc, `${day}/3/*`, '-r'], { stdio: 'ignore' });
     const root = `${dir}/${day}/3`; const bySet = {};
     for (const g of fs.existsSync(root) ? fs.readdirSync(root) : []) {
