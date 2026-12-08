@@ -1004,7 +1004,7 @@ function metersHTML(model, loading, l1 = 'Base set', l2 = 'Master set') {
   return `
       <div class="m"><span class="lbl">${l1}</span><b>${pc(bp)}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
       <div class="m ${loading ? 'busy' : ''}" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">${l2}</span><b>${loading ? shim('52%') : pc(mp)}</b><span class="num">${loading ? shim('70%') : `${model.mOwned} / ${model.mTotal}`}</span><div class="bar"><i style="width:${loading ? 0 : mp}%"></i></div></div>
-      <div class="m ${loading ? 'busy' : ''}" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">You own</span><b class="num">${loading ? shim('64%') : money(model.value)}</b><span class="num">${loading ? shim('80%') : `${money(model.missingValue)} to go`}</span><div class="bar"><i style="width:${loading ? 0 : vw}%"></i></div></div>`;
+      <div class="m ${loading ? 'busy' : ''}" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">You own</span><b class="num">${loading ? shim('64%') : money(model.value)}</b><span class="num">${loading ? shim('80%') : `${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go`}</span><div class="bar"><i style="width:${loading ? 0 : vw}%"></i></div></div>`;
 }
 // after a tick the grid is redrawn, so find the new button and play the small pop on it
 function popPip(cid, v, wasOwnedAny) {
