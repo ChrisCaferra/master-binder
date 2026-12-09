@@ -7,7 +7,7 @@ const { scanDocument, extractDocument } = await import('../../scan/scanic.js');
 import { fingerprint, makeIndex, search } from '../../scan/print.js';
 import { CARD_OPTS, cardLike } from '../../scan/detect.js';
 const truth = JSON.parse(await readFile('out/e2e/truth.json', 'utf8'));
-const idx = JSON.parse(await readFile('scan/cards.json', 'utf8')), ids = idx.cards.map(c => c[0]);
+const idx = JSON.parse(await readFile('scan/cards.json', 'utf8')), ids = idx.sets.flatMap(([sid, , , cs]) => cs.map(c => c[3] || `${sid}-${c[0]}`));
 const index = makeIndex(new Int8Array(await readFile('scan/index.bin')));
 const r = { found: 0, top1: 0, top5: 0, top20: 0, centreTop1: 0, ms: 0, err: [] };
 for (const t of truth) {

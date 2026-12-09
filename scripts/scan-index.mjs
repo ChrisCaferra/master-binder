@@ -1,7 +1,8 @@
 // Scanner index for Master Binder. Runs in GitHub Actions (see .github/workflows/scan-index.yml).
 // Downloads the small picture of every English card (TCG Pocket left out) and saves each card's fingerprint (scan/print.js):
 //   scan/index.bin   fingerprints back to back, 186 bytes each, in the order of scan/cards.json
-//   scan/cards.json  { sets: { id: [name, picture base] }, cards: [[id, name, picture or 0 when it is <set base>/<number>]] }
+//   scan/cards.json  { built, sets: [[set id, set name, picture base, [[number, name, picture or 0 if <base>/<number>, card id or 0 if <set id>-<number>], ...]], ...] }
+//                    cards in index order: set by set
 // Needs: npm i sharp (to read webp/png/jpg). KEEP=1 also keeps the pictures in out/scan for tests.
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import sharp from 'sharp';
@@ -42,6 +43,11 @@ const so = new Map(sets.map((s, i) => [s.id, i]));
 const ok = cards.filter(c => c.fp).sort((a, b) => so.get(a.set) - so.get(b.set) || String(a.localId).localeCompare(String(b.localId), 'en', { numeric: true }) || a.id.localeCompare(b.id));
 const bin = new Int8Array(ok.length * DIM); ok.forEach((c, i) => bin.set(c.fp, i * DIM));
 await writeFile('scan/index.bin', bin);
-await writeFile('scan/cards.json', JSON.stringify({ built: new Date().toISOString().slice(0, 10), sets: setInfo, cards: ok.map(c => [c.id, c.name, c.image === `${setInfo[c.set][1]}/${c.localId}` ? 0 : c.image]) }));
+const groups = [];
+for (const c of ok) {
+  let g = groups[groups.length - 1]; if (!g || g[0] !== c.set) groups.push(g = [c.set, setInfo[c.set][0], setInfo[c.set][1], []]);
+  g[3].push([c.localId, c.name, c.image === `${g[2]}/${c.localId}` ? 0 : c.image, c.id === `${c.set}-${c.localId}` ? 0 : c.id]);
+}
+await writeFile('scan/cards.json', JSON.stringify({ built: new Date().toISOString().slice(0, 10), sets: groups }));
 if (KEEP) await writeFile('out/scan/cards.json', JSON.stringify(ok.map(c => ({ id: c.id, localId: c.localId, name: c.name, set: c.set, file: c.file }))));
 console.log(`${ok.length} cards in the index (${(bin.length / 1e6).toFixed(1)} MB), ${failed} pictures failed`);
