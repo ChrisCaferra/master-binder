@@ -7,7 +7,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: ['claude/**']
-    paths: ['scan/print.js', 'scan/detect.js', 'scripts/scan-index.mjs', 'scripts/scan/**']
+    paths: ['scan/*.js', 'scripts/scan-index.mjs', 'scripts/scan/**']
 permissions:
   contents: write
 jobs:
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm i --no-save --no-package-lock sharp @napi-rs/canvas
+      - run: npm i --no-save --no-package-lock sharp
       - name: Fingerprint every card
         run: node scripts/scan-index.mjs
         env:
@@ -30,10 +30,9 @@ jobs:
           pip install -q numpy opencv-python-headless
           python3 scripts/scan/photos.py out/scan 400
           node scripts/scan/e2e.mjs
-          python3 -c "import base64,json;t=json.load(open('out/e2e/truth.json'))[:80];print('TRUTH',json.dumps(t));[print('PHOTO',x['file'],base64.b64encode(open('out/e2e/'+x['file'],'rb').read()).decode()) for x in t]"
       - name: Save the index
         run: |
           git add scan/index.bin scan/cards.json
-          if git diff --cached --quiet -- scan/index.bin; then echo "No changes"; exit 0; fi
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -qm "Scanner index: $(date -u +%F)" && git push

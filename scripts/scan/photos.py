@@ -1,7 +1,7 @@
 # Test photos for the scanner: real card pictures placed in fake phone photos (cluttered table, tilt, glare, blur, bad light).
 # Writes out/e2e/<n>.jpg and out/e2e/truth.json ([{file, id}]). Usage: python photos.py out/scan 300
 import json, sys, random, numpy as np, cv2
-random.seed(7); np.random.seed(7)
+random.seed(11); np.random.seed(11)  # not the photos the edge finder was tuned on
 D, N = sys.argv[1], int(sys.argv[2])
 cards = json.load(open(f'{D}/cards.json')); out = []
 import os; os.makedirs('out/e2e', exist_ok=True)
