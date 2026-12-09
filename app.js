@@ -1241,7 +1241,8 @@ async function viewSearch(tok) {
 }
 
 /* ---------- scan a card with the camera ---------- */
-// reads the card's name and collector number on the phone (Tesseract, bundled in ocr/), then matches them to the card database
+// finds the card in the camera picture, flattens it and matches its picture against every card's fingerprint (scan/);
+// the printed number (Tesseract, bundled in ocr/) picks between reprints that share a picture. Typing a name or number is the fallback.
 let ocrWorker = null;
 function loadScript(src) { return new Promise((ok, bad) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Could not load the text reader')); document.head.appendChild(s); }); }
 async function getOcr(onProg) {
@@ -1299,80 +1300,139 @@ async function findScanned(nameText, numInfo, allText) {
   return [...out.values()].map(c => ({ ...c, score: nameScore(c.name, text) + (c.why === 'number' && want ? 0.5 : 0) + (want && normNum(c.localId) === want ? 0.5 : 0) }))
     .sort((a, b) => b.score - a.score || b.o - a.o).slice(0, 24);
 }
-async function readCard(canvas, onProg) {
+// card number at the bottom of a flattened card (630 x 880): picks the right print when several share the same picture
+async function readNumber(flat, onProg) {
   const w = await getOcr(onProg);
-  const W = canvas.width, H = canvas.height;
-  onProg && onProg('reading the card', 1);
-  // generous strips, so a card that isn't lined up exactly with the frame still reads
-  const top = await w.recognize(strip(canvas, 0, 0, W * 0.82, H * 0.16));
-  const bot = await w.recognize(strip(canvas, 0, H * 0.82, W, H * 0.18, 2.4));
-  return { name: top.data.text, bottom: bot.data.text };
+  const r = await w.recognize(strip(flat, 0, flat.height * 0.88, flat.width, flat.height * 0.12, 2));
+  return parseNumber(r.data.text);
 }
+// the scanner's card fingerprints (scan/), loaded on first use: about 4.5 MB, cached for offline use after that
+let scanLibP = null;
+function getScanLib() {
+  return scanLibP ||= (async () => {
+    const [id, pr, cards, bin] = await Promise.all([import('./scan/identify.js'), import('./scan/print.js'),
+      fetch('scan/cards.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+      fetch('scan/index.bin').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })]);
+    const list = [];
+    for (const [sid, sname, base, cs] of cards.sets) for (const [localId, name, img, cid] of cs) list.push({ id: cid || `${sid}-${localId}`, localId, name, image: img || `${base}/${localId}`, setId: sid, setName: sname });
+    return { ...id, index: pr.makeIndex(new Int8Array(bin)), list };
+  })().catch(e => { scanLibP = null; throw e; });
+}
+const SURE = 0.85, MAYBE = 0.7; // match scores: right nearly every time at 0.85+, often right from 0.7
 function openScanner() {
   openSheet(`<div class="scan">
     <h2 id="sheet-title">Scan a card</h2>
-    <p class="small">Fill the frame with the card, flat and out of its sleeve if you can. Good light helps, so step away from glare.</p>
-    <div class="scanview" id="scanview"><video id="scanvid" playsinline muted autoplay></video><div class="scanframe" aria-hidden="true"><i></i></div><p class="scanmsg" id="scanmsg">Starting camera…</p></div>
+    <p class="small">Point your camera at a card. It scans by itself once the card is steady, or tap the button.</p>
+    <div class="scanview" id="scanview"><video id="scanvid" playsinline muted autoplay></video><canvas class="scanquad" id="scanquad" aria-hidden="true"></canvas><div class="scanframe" aria-hidden="true"><i></i></div><p class="scanmsg" id="scanmsg">Starting camera…</p></div>
     <div class="scanbtns"><button class="shutter" id="shutter" aria-label="Scan this card" disabled></button></div>
     <p class="small center">No camera? <label class="linkbtn">Choose a photo<input type="file" id="scanfile" accept="image/*" hidden></label></p>
-    <div id="scanres"></div></div>`, () => { stream?.getTracks().forEach(t => t.stop()); });
-  let stream = null; const vid = $('#scanvid'), msg = $('#scanmsg');
-  getOcr().catch(() => {}); // start loading the reader while the camera opens
+    <div id="scanres"></div></div>`, () => stop());
+  let stream = null, live = false, busy = false, last = null, steady = 0, timer = 0;
+  const vid = $('#scanvid'), msg = $('#scanmsg'), view_ = $('#scanview'), quad = $('#scanquad'), res = $('#scanres');
+  const stop = () => { live = false; clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); stream = null; };
+  const lib = getScanLib(); lib.catch(() => {});
+  // outline the card on screen (the video fills its box, cropped like object-fit: cover)
+  const draw = c => {
+    const b = view_.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    if (quad.width !== Math.round(b.width * dpr)) { quad.width = Math.round(b.width * dpr); quad.height = Math.round(b.height * dpr); }
+    const g = quad.getContext('2d'); g.clearRect(0, 0, quad.width, quad.height); view_.classList.toggle('track', !!c);
+    if (!c || !vid.videoWidth) return;
+    const k = Math.max(b.width / vid.videoWidth, b.height / vid.videoHeight), ox = (vid.videoWidth * k - b.width) / 2, oy = (vid.videoHeight * k - b.height) / 2;
+    const P = [c.topLeft, c.topRight, c.bottomRight, c.bottomLeft].map(p => [(p.x * k - ox) * dpr, (p.y * k - oy) * dpr]);
+    g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+    g.lineJoin = 'round'; g.lineWidth = 3 * dpr; g.strokeStyle = steady >= 2 ? 'rgba(122,252,255,1)' : 'rgba(122,252,255,.7)'; g.shadowColor = 'rgba(122,252,255,.8)'; g.shadowBlur = 12 * dpr; g.stroke();
+    g.fillStyle = 'rgba(122,252,255,.08)'; g.fill();
+  };
+  const small = document.createElement('canvas'), sg = small.getContext('2d', { willReadFrequently: true });
+  // watch the camera a few times a second for a card; scan once it holds still
+  const tick = async () => {
+    if (!live || sheet.hidden) return;
+    if (vid.videoWidth && !busy) {
+      try {
+        const { findCards } = await lib, s = Math.min(1, 360 / Math.max(vid.videoWidth, vid.videoHeight));
+        small.width = Math.round(vid.videoWidth * s); small.height = Math.round(vid.videoHeight * s); sg.drawImage(vid, 0, 0, small.width, small.height);
+        const f = findCards(sg.getImageData(0, 0, small.width, small.height).data, small.width, small.height, { max: 1, minArea: 0.08 })[0];
+        const c = f && Object.fromEntries(Object.entries(f.corners).map(([n, p]) => [n, { x: p.x / s, y: p.y / s }]));
+        const diag = Math.hypot(vid.videoWidth, vid.videoHeight);
+        steady = c && last && Object.keys(c).every(n => Math.hypot(c[n].x - last[n].x, c[n].y - last[n].y) < 0.025 * diag) ? steady + 1 : 0;
+        last = c; if (!live) return; draw(c);
+        msg.textContent = c ? (steady >= 1 ? 'Hold still…' : 'Card found') : 'Point at a card';
+        if (c && steady >= 3) { capture(); return; }
+      } catch { /* fingerprints still loading, or a frame the camera wasn't ready for */ }
+    }
+    timer = setTimeout(tick, 120);
+  };
   (async () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-      if (sheet.hidden) { stream.getTracks().forEach(t => t.stop()); return; }
+      if (sheet.hidden) { stop(); return; }
       vid.srcObject = stream; await vid.play().catch(() => {});
-      msg.textContent = 'Line the card up with the frame'; $('#shutter').disabled = false;
+      msg.textContent = 'Point at a card'; $('#shutter').disabled = false; live = true; tick();
     } catch (e) { msg.textContent = 'Camera unavailable. Allow camera access, or choose a photo below.'; }
   })();
+  const resume = () => { res.innerHTML = ''; last = null; steady = 0; if (stream) { live = true; msg.textContent = 'Point at a card'; tick(); } };
+  const tiles = (list, best) => `<div class="grid v3 scangrid">${list.map((c, i) => `<div class="tile ${S.cards[c.id] ? 'some' : 'none'} ${i === 0 && best ? 'best' : ''}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.setName)}">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn">${esc(c.setName)}</div></div>`).join('')}</div>`;
+  // photo (canvas) -> cards, shown best first
   const run = async canvas => {
-    const res = $('#scanres'); $('#shutter').disabled = true;
-    res.innerHTML = '<p class="loading" id="scanprog" style="padding:20px 0">Reading the card…</p>';
+    live = false; clearTimeout(timer); busy = true; $('#shutter').disabled = true; if (navigator.vibrate) navigator.vibrate(10);
+    res.innerHTML = '<p class="loading" style="padding:20px 0">Finding the card…</p>';
     try {
-      const r = await readCard(canvas, (s, p) => { const el = $('#scanprog'); if (el) el.textContent = /load|init/i.test(s) ? `Getting the text reader ready${p ? ' ' + Math.round(p * 100) + '%' : ''}… (first scan only)` : 'Reading the card…'; });
-      const num = parseNumber(r.bottom) || parseNumber(r.name);
-      const name = cleanName(r.name);
-      const list = await findScanned(name, num, r.bottom);
-      if (sheet.hidden) return;
-      res.innerHTML = `<div class="scanread"><span>Read <b>${esc(name || '–')}</b>${num ? ` · <b>${esc(num.num)}${num.total ? '/' + esc(num.total) : ''}</b>` : ''}</span><button class="linkbtn" id="scanedit">Fix</button></div>
-        <form class="scanfix" id="scanfix" hidden><input class="field nosrch" name="n" value="${esc(name)}" placeholder="Card name" aria-label="Card name"><input class="field nosrch" name="no" value="${esc(num ? num.num + (num.total ? '/' + num.total : '') : '')}" placeholder="Number, e.g. 58/102" aria-label="Card number" inputmode="text"><button class="btn pri">Search</button></form>
-        ${list.length ? `<p class="small">${list[0].score >= 1.4 ? 'Best match first. Tap your card to see its price.' : 'Tap the one that matches your card.'}</p><div class="grid v3 scangrid">${list.map((c, i) => `<div class="tile ${S.cards[c.id] ? 'some' : 'none'} ${i === 0 && c.score >= 1.4 ? 'best' : ''}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.setName)}">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn">${esc(c.setName)}</div></div>`).join('')}</div>`
-          : `<div class="empty">Couldn't match that card. Tap <b>Fix</b> to type the name or number, or try again closer up with less glare.</div>`}`;
-      res.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      $('#scanedit').onclick = () => { $('#scanfix').hidden = !$('#scanfix').hidden; };
-      $('#scanfix').onsubmit = async e => { e.preventDefault(); const f = e.target; const n2 = parseNumber(f.no.value.replace(/\s/g, '')) || (f.no.value.trim() ? { num: f.no.value.trim() } : null);
-        res.querySelector('.scangrid, .empty')?.replaceWith(Object.assign(document.createElement('p'), { className: 'loading', textContent: 'Searching…' }));
-        const l2 = await findScanned(f.n.value, n2, ''); const tmp = document.createElement('div');
-        tmp.innerHTML = l2.length ? `<div class="grid v3 scangrid">${l2.map(c => `<div class="tile ${S.cards[c.id] ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn">${esc(c.setName)}</div></div>`).join('')}</div>` : '<div class="empty">No cards match that.</div>';
-        res.querySelector('.loading')?.replaceWith(tmp.firstElementChild); };
-    } catch (e) { res.innerHTML = `<div class="empty">Couldn't read that: ${esc(e.message)}. Try again.</div>`; }
-    $('#shutter') && ($('#shutter').disabled = !stream);
+      let L; try { L = await lib; } catch { throw new Error('the card fingerprints did not load. Check your connection'); }
+      const g = canvas.getContext('2d', { willReadFrequently: true }), px = g.getImageData(0, 0, canvas.width, canvas.height).data;
+      const r = L.identify(px, canvas.width, canvas.height, L.index, { k: 30 });
+      draw(canvas === frame ? r.corners : null);
+      let cands = r.hits.map(h => ({ ...L.list[h.i], score: h.score }));
+      const top = cands[0].score;
+      // reprints share a picture: when the top few look the same, the printed number decides
+      const twins = cands.filter(c => c.score >= top - 0.02).length;
+      const show = (list, note, read) => {
+        if (sheet.hidden) return;
+        const sure = list[0].score >= SURE;
+        res.innerHTML = `${read ? `<div class="scanread"><span>${read}</span><button class="linkbtn" id="scanedit">Fix</button></div>` : ''}
+          <p class="small">${note}</p>${tiles(list.slice(0, sure ? 9 : 12), sure)}
+          <div class="scanagain"><button class="btn pri" id="scanagain">Scan another card</button>${read ? '' : '<button class="linkbtn" id="scanedit">Type the name or number instead</button>'}</div>
+          <form class="scanfix" id="scanfix" hidden><input class="field nosrch" name="n" placeholder="Card name" aria-label="Card name"><input class="field nosrch" name="no" placeholder="Number, e.g. 58/102" aria-label="Card number" inputmode="text"><button class="btn pri">Search</button></form>`;
+        res.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        $('#scanagain').onclick = resume;
+        $('#scanedit').onclick = () => { $('#scanfix').hidden = !$('#scanfix').hidden; };
+        $('#scanfix').onsubmit = async e => { e.preventDefault(); const f = e.target; const n2 = parseNumber(f.no.value.replace(/\s/g, '')) || (f.no.value.trim() ? { num: f.no.value.trim() } : null);
+          const grid = res.querySelector('.scangrid'); grid.replaceWith(Object.assign(document.createElement('p'), { className: 'loading', textContent: 'Searching…' }));
+          const l2 = await findScanned(f.n.value, n2, ''); const tmp = document.createElement('div');
+          tmp.innerHTML = l2.length ? tiles(l2, false) : '<div class="empty">No cards match that.</div>';
+          res.querySelector('.loading')?.replaceWith(tmp.firstElementChild); };
+      };
+      const note = s => s >= SURE ? 'Best match first. Tap your card to see its price.' : s >= MAYBE ? 'Probably the first one. Tap your card to see its price.' : "Not sure about this one. Tap your card if it's here, or scan again closer up with less glare.";
+      if (top >= SURE && twins === 1) { show(cands, note(top)); return; }
+      show(cands, twins > 1 && top >= MAYBE ? 'Checking the card number to pick the right print…' : note(top));
+      // read the printed number off the flattened card
+      const flat = document.createElement('canvas'); flat.width = 630; flat.height = 880;
+      const f = L.warp(px, canvas.width, canvas.height, r.corners, 630, 880); flat.getContext('2d').putImageData(new ImageData(f.data, 630, 880), 0, 0);
+      let num = null; try { num = await readNumber(flat); } catch {}
+      if (!num) { if (twins > 1) show(cands, note(top)); return; }
+      const want = normNum(num.num), idx = num.total ? await setIndex().catch(() => ({})) : {};
+      const bonus = c => (normNum(c.localId) === want ? 0.08 : 0) + (num.total && /^\d+$/.test(num.total) && idx[c.setId]?.official === +num.total ? 0.04 : 0);
+      cands = cands.map(c => ({ ...c, score: c.score + bonus(c) })).sort((a, b) => b.score - a.score);
+      // a poor picture match but a clear number: add the cards that carry that number
+      if (top < MAYBE && num.total) { const extra = (await findScanned('', num, '')).filter(x => !cands.some(c => c.id === x.id)).map(x => ({ ...x, score: 0 })); cands = [...cands.filter(c => bonus(c) > 0), ...extra, ...cands.filter(c => !bonus(c))]; }
+      show(cands, note(cands[0].score), `Card number <b>${esc(num.num)}${num.total ? '/' + esc(num.total) : ''}</b>`);
+    } catch (e) { res.innerHTML = `<div class="empty">Couldn't scan that: ${esc(e.message)}. Try again.</div><div class="scanagain"><button class="btn" id="scanagain">Try again</button></div>`; $('#scanagain').onclick = resume; }
+    finally { busy = false; $('#shutter') && ($('#shutter').disabled = !stream); }
   };
-  $('#shutter').onclick = () => {
+  let frame = null;
+  const capture = () => {
     if (!vid.videoWidth) return;
-    // map the on-screen frame onto the video picture (the video fills its box, cropped like object-fit: cover)
-    const box = $('#scanview').getBoundingClientRect(), fr = $('.scanframe i').getBoundingClientRect();
-    const k = Math.max(box.width / vid.videoWidth, box.height / vid.videoHeight);
-    const ox = (vid.videoWidth * k - box.width) / 2, oy = (vid.videoHeight * k - box.height) / 2;
-    const mx = fr.width * 0.06, my = fr.height * 0.04; // a little extra around the frame
-    let sx = (fr.left - box.left + ox - mx) / k, sy = (fr.top - box.top + oy - my) / k, sw = (fr.width + 2 * mx) / k, sh = (fr.height + 2 * my) / k;
-    sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(sw, vid.videoWidth - sx); sh = Math.min(sh, vid.videoHeight - sy);
-    const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
-    c.getContext('2d').drawImage(vid, sx, sy, sw, sh, 0, 0, c.width, c.height);
-    if (navigator.vibrate) navigator.vibrate(10);
-    run(c);
+    frame = document.createElement('canvas'); frame.width = vid.videoWidth; frame.height = vid.videoHeight;
+    frame.getContext('2d').drawImage(vid, 0, 0); msg.textContent = 'Got it'; run(frame);
   };
+  $('#shutter').onclick = () => { if (res.innerHTML && !live) { resume(); return; } capture(); };
   $('#scanfile').onchange = async e => {
     const f = e.target.files?.[0]; if (!f) return;
-    const img = await createImageBitmap(f); const c = document.createElement('canvas');
-    // a photo is assumed to be mostly card; trim to the card's shape around the centre
-    let w = img.width, h = img.height; if (w / h > 63 / 88) w = h * 63 / 88; else h = w * 88 / 63;
-    c.width = Math.round(w); c.height = Math.round(h);
-    c.getContext('2d').drawImage(img, (img.width - w) / 2, (img.height - h) / 2, w, h, 0, 0, w, h);
+    const img = await createImageBitmap(f), s = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     run(c);
   };
-  $('#scanres').addEventListener('click', e => { const b = e.target.closest('.art'); if (b) { stream?.getTracks().forEach(t => t.stop()); openCard(b.dataset.id, null, null, null, () => {}); } });
+  // open a card, and come back to the scanner when it's closed
+  res.addEventListener('click', e => { const b = e.target.closest('.art'); if (b) { stop(); const at = location.hash; openCard(b.dataset.id, null, null, null, () => { if (location.hash === at) openScanner(); }); } });
 }
 
 /* ---------- CSV import (Collectr) ---------- */
