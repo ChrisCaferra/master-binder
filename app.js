@@ -147,6 +147,41 @@ function setBadge(name, logo) {
 }
 
 /* ---------- variants and prices ---------- */
+// TCGdex flags a whole set's cards as Normal only when it has no real version data for them
+const plainOnly = d => { const v = d?.variants, det = d?.variants_detailed || d?.variantsDetailed;
+  return !!v && BASE_VARIANTS.every(k => k === 'normal' || !v[k]) && (!Array.isArray(det) || det.every(x => !x || (x.type === 'normal' && !x.subtype && !x.stamp?.length))); };
+// the versions TCGplayer sells for such a card (normal, holo, reverse), or null
+function plainVersions(d) {
+  if (!plainOnly(d)) return null;
+  const ks = [...new Set(Object.entries(d?.pricing?.tcgplayer || {}).filter(([, o]) => o && typeof o === 'object').map(([k]) => tcgKey(k)))].filter(k => ['normal', 'holo', 'reverse'].includes(k));
+  return ks.length ? BASE_VARIANTS.filter(k => ks.includes(k)) : null;
+}
+// for a card TCGplayer doesn't list: the versions at least 80% of same-rarity cards in its set have (learnt in learnVersions)
+const VGUESS_KEY = 'mb-vguess';
+let VGUESS = (() => { try { return JSON.parse(localStorage.getItem(VGUESS_KEY) || '{}'); } catch { return {}; } })();
+function guessVersions(d, setId) {
+  if (!plainOnly(d) || !d?.rarity || /◇/.test(d.name || '') || !/^\d+$/.test(d.localId || '')) return null;
+  const g = VGUESS[setId]?.[d.rarity]; if (!g?.length) return null;
+  return g.includes('normal') || g.includes('holo') ? g : ['normal', ...g];
+}
+function learnVersions(set, details) {
+  // only from a fully loaded set, so a partial load can't overwrite what a full one learnt
+  const setId = set.id; if (!set.cards?.length || set.cards.filter(c => details[c.id]).length < set.cards.length * 0.9) return;
+  const by = {};
+  for (const d of Object.values(details)) { const ks = d && /^\d+$/.test(d.localId || '') && !/◇/.test(d.name || '') && plainVersions(d); if (ks) (by[d.rarity] ||= []).push(ks); }
+  const out = {};
+  for (const [r, sets] of Object.entries(by)) if (sets.length >= 3) { const ks = BASE_VARIANTS.filter(k => sets.filter(s => s.includes(k)).length >= sets.length * 0.8); if (ks.length) out[r] = ks; }
+  if (JSON.stringify(out) === JSON.stringify(VGUESS[setId] || {})) return;
+  if (Object.keys(out).length) VGUESS[setId] = out; else delete VGUESS[setId];
+  try { localStorage.setItem(VGUESS_KEY, JSON.stringify(VGUESS)); } catch {}
+}
+function moveVersion(cardId, from, to) {
+  setQty(cardId, to, qty(cardId, from)); setQty(cardId, from, 0);
+  for (const m of [S.paid, S.priceOverride]) { const a = cardId + '|' + from, b = cardId + '|' + to; if (a in m && !(b in m)) m[b] = m[a]; delete m[a]; }
+  delete S.ph[cardId + '|' + from];
+  if (S.want[cardId]?.v === from) S.want[cardId].v = to;
+  save();
+}
 function variantsFor(cardId, detail, setId) {
   const list = [];
   const add = (key, label, custom) => { if (!list.some(v => v.key === key)) list.push({ key, label, custom: !!custom }); };
@@ -161,15 +196,13 @@ function variantsFor(cardId, detail, setId) {
   const isExtra = d => !!(mainId && tp(d) && tp(d) !== mainId && !d.pricing?.tcgplayer);
   const onlyExtra = k => Array.isArray(det) && det.some(d => d?.type === k) && det.filter(d => d?.type === k).every(isExtra);
   // the card database marks every card in some sets as Normal only (late EX, all of XY and Sun & Moon), so reverse
-  // holos go missing and holo rares show as Normal. When that's all it says, use the versions TCGplayer lists instead.
-  const plainOnly = v && BASE_VARIANTS.every(k => k === 'normal' ? true : !v[k])
-    && (!Array.isArray(det) || det.every(d => !d || (d.type === 'normal' && !d.subtype && !d.stamp?.length)));
-  const tpKeys = plainOnly ? [...new Set(Object.entries(detail?.pricing?.tcgplayer || {})
-    .filter(([, o]) => o && typeof o === 'object').map(([k]) => tcgKey(k)))].filter(k => ['normal', 'holo', 'reverse'].includes(k)) : [];
-  if (tpKeys.length) BASE_VARIANTS.forEach(k => tpKeys.includes(k) && add(k, VLABEL[k]));
+  // holos go missing and holo rares show as Normal. When that's all it says, use the versions TCGplayer lists instead,
+  // or, for a card TCGplayer has no listing for, what most cards of the same rarity in the set have.
+  const fixKeys = plainVersions(detail) || guessVersions(detail, setId);
+  if (fixKeys) BASE_VARIANTS.forEach(k => fixKeys.includes(k) && add(k, VLABEL[k]));
   else if (v) BASE_VARIANTS.forEach(k => v[k] && !onlyExtra(k) && add(k, VLABEL[k]));
   // second-generation variant data: pick up stamped / patterned versions as extra slots
-  if (Array.isArray(det) && !tpKeys.length) for (const d of det) {
+  if (Array.isArray(det) && !fixKeys) for (const d of det) {
     if (!d || (d.size && d.size !== 'normal') || isExtra(d)) continue;
     const base = BASE_VARIANTS.includes(d.type) ? d.type : null;
     const extras = [d.subtype, ...(d.stamp || [])].filter(Boolean);
@@ -181,6 +214,8 @@ function variantsFor(cardId, detail, setId) {
   // set-level pattern rules (e.g. Poké Ball reverse on commons to rares)
   for (const rule of S.setRules[setId] || []) if (!rule.rarities?.length || rule.rarities.includes(detail?.rarity)) add(rule.key, rule.label, true);
   for (const c of S.cardCustom[cardId] || []) add(c.key, c.label, true);
+  // a card that turned out to be holo only: move a Normal tick made before the fix across to Holo
+  if (fixKeys && !fixKeys.includes('normal') && fixKeys.includes('holo') && qty(cardId, 'normal') && !qty(cardId, 'holo')) moveVersion(cardId, 'normal', 'holo');
   // never hide something the person owns
   for (const k of Object.keys(S.cards[cardId] || {})) add(k, VLABEL[k] || S.names[k] || k.replace(/^[cd]:/, '').replace(/-/g, ' '), !VLABEL[k]);
   return list;
@@ -303,6 +338,7 @@ function deltaSince(points, days) {
 /* ---------- set model ---------- */
 function isBase(card, set) { return /^\d+$/.test(card.localId) && parseInt(card.localId, 10) <= (set.cardCount?.official || 0); }
 function computeSet(set, details, fx) {
+  learnVersions(set, details);
   let baseOwned = 0, baseTotal = 0, mOwned = 0, mTotal = 0, value = 0, missingValue = 0;
   const rows = set.cards.map(c => {
     const d = details[c.id];
