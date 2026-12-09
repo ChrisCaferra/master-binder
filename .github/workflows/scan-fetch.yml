@@ -3,7 +3,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: ['claude/**']
-    paths: ['scripts/scan-fetch.mjs']
+    paths: ['scripts/scan-fetch.mjs', 'scripts/scan/**']
 permissions:
   contents: read
 jobs:
@@ -16,8 +16,5 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/scan-fetch.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: scan-pictures
-          path: out/scan
-          retention-days: 7
+      - run: pip install -q numpy opencv-python-headless pillow
+      - run: python3 -I scripts/scan/eval.py out/scan 1000
