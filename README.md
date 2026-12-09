@@ -22,3 +22,9 @@ Android: open in Chrome > menu > Install app.
 ## Collectr import
 Settings > Import from Collectr > choose the CSV export. Matches on Set + Card Number, falls back to card name.
 Rows whose set isn't in TCGdex yet are kept and retried automatically once a day.
+
+## Share your collection with someone in your household
+Settings > Share this collection > enter their email > Invite. They get a sign-in link, open the app on their own phone,
+and it asks them to join. You both then see and edit the same collection from your own logins.
+Edits made at the same time are merged card by card; if you both change the very same card, the most recent save wins.
+Needs section 7 of supabase/schema.sql (run the whole file again in the Supabase SQL editor, it's safe to re-run).
