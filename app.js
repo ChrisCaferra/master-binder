@@ -796,7 +796,7 @@ function route() {
   const tok = ++routeToken;
   window.scrollTo(0, 0);
   const r = p === 'mon' && a ? viewMon(decodeURIComponent(a), tok) : p === 'mons' ? viewMons(tok) : p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
-  Promise.resolve(r).catch(e => {
+  return Promise.resolve(r).catch(e => {
     if (tok !== routeToken) return;
     console.warn(e);
     const off = navigator.onLine === false;
@@ -805,6 +805,15 @@ function route() {
   });
 }
 addEventListener('hashchange', route);
+// redraw the current page after a sync brought in someone else's changes, without jumping to the top
+// or closing a card that's open (it redraws once that card is closed)
+let redrawLater = false;
+function redrawInPlace() {
+  if (!sheet.hidden) { redrawLater = true; return; }
+  if (document.activeElement?.matches('input, textarea, select')) return; // mid-typing: the new data shows on the next page
+  const y = scrollY; redrawLater = false;
+  route().then(() => requestAnimationFrame(() => scrollTo(0, y)));
+}
 
 /* ---------- binder (home) ---------- */
 const startedSets = () => Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-')));
@@ -1082,7 +1091,7 @@ function cardTile(r) {
 const sheet = $('#sheet'), sheetBody = $('#sheet-body');
 let onSheetClose = null;
 function openSheet(html, onClose) { sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30); }
-function closeSheet() { if (sheet.hidden) return; sheet.hidden = true; document.body.style.overflow = ''; const f = onSheetClose; onSheetClose = null; f && f(); }
+function closeSheet() { if (sheet.hidden) return; sheet.hidden = true; document.body.style.overflow = ''; const f = onSheetClose; onSheetClose = null; f && f(); if (redrawLater) setTimeout(redrawInPlace, 0); }
 sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
@@ -1478,6 +1487,7 @@ async function viewSettings(tok) {
         <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
     </div>
     <div class="panel" id="cloudbox"></div>
+    <div class="panel" id="hhbox" hidden></div>
     <div class="panel" id="sharebox">${sharesPanelHTML()}</div>
     <div class="panel"><h2>Backup file</h2>
       <p>${cloud.status().signedIn ? 'A file copy of your collection' : `Without cloud backup your collection (${nCards} cards) lives in this browser only. Download a copy now and then`}, to keep or to move to another device.</p>
@@ -1497,9 +1507,17 @@ async function viewSettings(tok) {
   $('#src').value = S.settings.source;
   $('#src').onchange = e => { S.settings.source = e.target.value; save(); toast('Price source saved'); };
   $('#fxo').onchange = e => { const v = parseFloat(e.target.value); S.settings.fxOverride = v > 0 ? v : null; save(); toast(v > 0 ? 'Manual rate saved' : 'Using live rate'); };
+  const householdHTML = st => {
+    if (st.owner) return `<h3>Shared collection</h3><p class="small">You're using ${esc(st.ownerEmail || 'someone else')}'s collection. Changes either of you make show up for both.</p>
+      <div class="row"><button class="btn ghost" data-leave>Leave shared collection</button></div>`;
+    const list = st.members.map(m => `<li><span>${esc(m.email)}</span><span class="small">${m.joined ? 'Joined' : 'Invited'}</span><button class="btn ghost" data-rm="${esc(m.email)}">Remove</button></li>`).join('');
+    return `<h3>Share this collection</h3><p class="small">Let someone in your household see and tick off this collection from their own login, on their own phone.</p>
+      ${list ? `<ul class="hhlist">${list}</ul>` : ''}
+      <form class="form"><label>Their email<input type="email" name="email" required autocomplete="off" inputmode="email" placeholder="name@example.com"></label><button class="btn">Invite</button></form><p class="small" id="hhmsg"></p>`;
+  };
   const renderCloud = () => {
     const box = $('#cloudbox'); if (!box) return;
-    const st = cloud.status();
+    const st = cloud.status(); if (!st.signedIn) renderHousehold(null);
     if (!st.enabled) { box.innerHTML = `<h2>Cloud backup</h2><p class="small">Not set up yet. Once it is, sign in here to back up and sync your collection.</p>`; return; }
     if (!st.signedIn) {
       box.innerHTML = `<h2>Cloud backup</h2><p>Sign in to back up your collection and sync it across devices. We'll email you a sign-in link, so there's no password.</p>
@@ -1513,6 +1531,27 @@ async function viewSettings(tok) {
       <div class="row"><button class="btn" id="syncnow">Sync now</button><button class="btn ghost" id="signout">Sign out</button></div>`;
     $('#syncnow').onclick = () => cloud.pull();
     $('#signout').onclick = e => { if (e.target.dataset.sure) { cloud.signOut(); renderCloud(); toast('Signed out. Your collection stays on this phone.'); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to sign out'; } };
+    renderHousehold(st);
+  };
+  // its own panel, redrawn only when something in it changes, so a background sync doesn't wipe a half-typed email
+  const renderHousehold = st => {
+    const hb = $('#hhbox'); if (!hb) return;
+    const html = st?.signedIn ? householdHTML(st) : '';
+    hb.hidden = !html; if (hb.dataset.html === html) return; hb.dataset.html = html; hb.innerHTML = html;
+    hb.onclick = async e => {
+      const b = e.target.closest('button'); if (!b || b.closest('form')) return;
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = b.dataset.leave != null ? 'Tap again to leave' : 'Tap again to remove'; return; }
+      b.disabled = true;
+      try {
+        if (b.dataset.leave != null) { await cloud.members.leave(); toast('Left the shared collection. This phone keeps a copy as your own.'); route(); }
+        else { await cloud.members.remove(b.dataset.rm); toast('Removed. They keep a copy on their phone but no longer see your changes.'); }
+      } catch (err) { toast('Could not do that: ' + err.message); renderCloud(); }
+    };
+    hb.onsubmit = async e => {
+      e.preventDefault(); const f = e.target, b = f.querySelector('button'), m = hb.querySelector('#hhmsg'); b.disabled = true;
+      try { const sent = await cloud.members.invite(new FormData(f).get('email')); toast(sent ? 'Invite sent' : 'Invite saved'); const m2 = hb.querySelector('#hhmsg'); if (m2) m2.textContent = sent ? "They'll get a sign-in link by email. Once they open it on their phone, the app asks them to join." : 'Ask them to open the app and sign in with that email. The app then asks them to join.'; }
+      catch (err) { m.textContent = err.message; b.disabled = false; }
+    };
   };
   renderCloud(); cloud.onPanel(renderCloud);
   $('#sharebox').onclick = e => { const b = e.target.closest('[data-shopen]'); if (!b) return; const [k, sc] = b.dataset.shopen.split('|'); openShare(k, sc, k === 'set' ? (S.summaries[sc]?.name || 'Set') : k === 'want' ? 'Want list' : 'Collection'); };
@@ -1607,27 +1646,90 @@ const cloud = (() => {
   async function rest(path, opts = {}) {
     const t = await token(); if (!t) throw new Error('Signed out');
     const r = await fetch(`${url}/rest/v1/${path}`, { ...opts, headers: { apikey: key, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
-    if (!r.ok) throw new Error(`Cloud error ${r.status}`);
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(r.status === 400 && j.code === 'P0001' && j.message ? j.message : `Cloud error ${r.status}`); }
     const txt = await r.text(); return txt ? JSON.parse(txt) : null;
   }
   async function sendLink(email) {
     const r = await fetch(`${url}/auth/v1/otp?redirect_to=${encodeURIComponent(location.origin + location.pathname)}`, { method: 'POST', headers: { apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, create_user: true }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.msg || j.error_description || j.message || 'Could not send the sign-in link'); }
   }
-  function signOut() { setSess(null); setSync({ hash: null, at: null }); state = 'idle'; }
+  function signOut() { setSess(null); setSync({ hash: null, at: null, rev: null, owner: null, ownerEmail: null, members: [], invites: [] }); setBase(null); state = 'idle'; }
 
+  // The last cloud copy this phone saw. Lets two people (or two phones) edit at once: each side's changes
+  // are worked out against it and merged, instead of one copy overwriting the other.
+  const BK = 'mb.syncbase.v1';
+  const PARTS = ['cards', 'cardCustom', 'setRules', 'priceOverride', 'names', 'pending', 'settings', 'want', 'paid', 'myShares', 'mons'];
+  const parts = d => Object.fromEntries(PARTS.map(k => [k, d?.[k]]));
+  const getBase = () => read(BK);
+  function setBase(data) { write(BK, data ? parts(data) : null); }
+  // three-way merge: keep whatever each side changed; if both changed the same thing, this phone's edit wins
+  function merge3(b, l, c) {
+    const cl = canon(l), cc = canon(c), cb = canon(b);
+    if (cl === cc || cc === cb) return l;
+    if (cl === cb) return c;
+    const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+    if (isObj(l) && isObj(c)) {
+      const B = isObj(b) ? b : {}, out = {};
+      for (const k of new Set([...Object.keys(B), ...Object.keys(l), ...Object.keys(c)])) { const v = merge3(B[k], l[k], c[k]); if (v !== undefined && v !== null) out[k] = v; }
+      return out;
+    }
+    if (Array.isArray(l) && Array.isArray(c)) { // lists (custom versions, share links, unmatched imports): union by key
+      const key = x => canon(x?.key ?? x?.id ?? x), gone = new Set((Array.isArray(b) ? b : []).map(key).filter(k => !l.some(x => key(x) === k) || !c.some(x => key(x) === k)));
+      const out = []; for (const x of [...l, ...c]) { const k = key(x); if (!gone.has(k) && !out.some(y => key(y) === k)) out.push(x); }
+      return out;
+    }
+    return l;
+  }
+  function mergeIn(cloudData) {
+    const base = getBase(), local = snapshot(), m = { ...local };
+    for (const k of PARTS) { const v = merge3(base[k], local[k], cloudData[k]); if (v === undefined) delete m[k]; else m[k] = v; }
+    return m;
+  }
+
+  const target = () => sync.owner || sess?.user?.id;
+  async function fetchRow() { const rows = await rest(`collections?select=data,updated_at,rev&user_id=eq.${target()}`); return rows?.[0] || null; }
+  const synced = row => { setBase(row.data); setSync({ hash: hash(row.data), rev: row.rev, at: Date.now() }); };
+
+  // bring a cloud row into this phone. Returns 'push' when this phone has changes the cloud doesn't.
+  function reconcile(row) {
+    const local = snapshot(), cloudData = row.data || {}, lh = hash(local), ch = hash(cloudData);
+    if (lh === ch) { synced(row); return 'same'; }
+    if (sync.hash === lh || isEmpty(local)) { adopt(cloudData); synced(row); return 'took'; }
+    if (sync.hash === ch) { setSync({ rev: row.rev }); return 'push'; }
+    if (getBase() && sync.hash) { adopt(mergeIn(cloudData)); setBase(cloudData); setSync({ hash: ch, rev: row.rev }); return 'push'; }
+    return 'ask';
+  }
+
+  // save with a version check: if someone else saved since we last looked, merge their changes in and try again
   async function push() {
     const u = await user(); if (!u) return;
-    const data = snapshot(), h = hash(data);
-    await rest('collections?on_conflict=user_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: u.id, data, updated_at: new Date().toISOString() }) });
-    setSync({ hash: h, at: Date.now() });
-    if (typeof refreshShares === 'function') setTimeout(() => refreshShares().catch(() => {}), 500);
+    for (let i = 0; i < 5; i++) {
+      if (sync.rev == null) {
+        const row = await fetchRow();
+        if (row) { const r = reconcile(row); if (r !== 'same') redrawInPlace(); if (r === 'push') continue; if (r === 'ask') return askConflict(snapshot(), row); return; }
+        if (sync.owner) throw new Error('The shared collection is missing');
+        const data = snapshot();
+        try { const r = await rest('collections?select=data,rev', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ user_id: u.id, data, rev: 1, updated_at: new Date().toISOString() }) }); synced(r[0]); }
+        catch (e) { if (/409/.test(e.message)) continue; throw e; }
+        return afterPush();
+      }
+      const data = snapshot();
+      const r = await rest(`collections?user_id=eq.${target()}&rev=eq.${sync.rev}&select=data,rev`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ data, rev: sync.rev + 1, updated_at: new Date().toISOString() }) });
+      if (r?.length) { synced(r[0]); return afterPush(); }
+      const row = await fetchRow(); // someone else saved first
+      if (!row) { setSync({ rev: null }); continue; }
+      const res = reconcile(row);
+      if (res === 'ask') return askConflict(snapshot(), row);
+      if (res !== 'same') redrawInPlace();
+      if (res !== 'push') return;
+    }
+    throw new Error('Too many changes at once. Try Sync now.');
   }
+  function afterPush() { if (typeof refreshShares === 'function') setTimeout(() => refreshShares().catch(() => {}), 500); }
   function adopt(data) {
     const keep = S.summaries;
     S = Object.assign(blankStore(), data); S.summaries = keep || {}; S.settings = Object.assign(blankStore().settings, S.settings || {});
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {}
-    setSync({ hash: hash(S), at: Date.now() });
   }
   function combine(a, b) {
     const out = Object.assign(blankStore(), b, a);
@@ -1647,28 +1749,41 @@ const cloud = (() => {
     out.pending = [...(a.pending || []), ...(b.pending || [])].filter(u => !seen.has(pk(u)) && seen.add(pk(u)));
     return out;
   }
-  // decide which copy wins; asks only when both sides changed
+
+  // whose collection this login uses, who it's shared with, and invites waiting. Null until the household SQL is run.
+  async function household() {
+    try { return await rest('rpc/household', { method: 'POST', body: '{}' }); } catch { return null; }
+  }
   async function pull({ quiet = false } = {}) {
     if (!enabled || busy || !(await user())) return;
     busy = true; state = 'syncing';
     try {
-      const u = await user();
-      const rows = await rest(`collections?select=data,updated_at&user_id=eq.${u.id}`);
-      const local = snapshot(), lh = hash(local);
-      if (!rows?.length) { await push(); state = 'ok'; return; }
-      const cloudData = rows[0].data || {}, ch = hash(cloudData);
-      if (ch === lh) setSync({ hash: lh, at: Date.now() });
-      else if (sync.hash === lh || isEmpty(local)) { adopt(cloudData); toast('Collection updated from the cloud'); route(); }
-      else if (sync.hash === ch) await push();
-      else askConflict(local, cloudData, rows[0].updated_at);
+      const u = await user(), hh = await household();
+      if (hh) {
+        const owner = hh.owner_id && hh.owner_id !== u.id ? hh.owner_id : null;
+        if (owner !== (sync.owner || null)) { setSync({ owner, hash: null, rev: null }); setBase(null); } // switched collection: start fresh
+        setSync({ ownerEmail: hh.owner_email || null, members: hh.members || [], invites: hh.invites || [] });
+        // someone has invited this login: ask before syncing, so a phone that's about to join doesn't start a collection of its own
+        if (!owner && hh.invites?.length && !inviteShown) { inviteShown = true; askInvite(hh.invites[0]); state = 'ok'; return; }
+      }
+      const row = await fetchRow();
+      if (!row) { await push(); state = 'ok'; return; }
+      const r = reconcile(row);
+      if (r === 'took') toast('Collection updated from the cloud');
+      if (r === 'took' || r === 'push') redrawInPlace();
+      if (r === 'push') await push();
+      if (r === 'ask') askConflict(snapshot(), row);
       state = 'ok'; lastErr = '';
     } catch (e) { state = 'error'; lastErr = e.message; if (!quiet) toast('Cloud sync failed: ' + e.message); }
     finally { busy = false; refreshPanel(); }
   }
-  function askConflict(local, cloudData, at) {
+  let inviteShown = false;
+  // only when there's no shared starting point (first sync after this update, or a new phone with cards on it)
+  function askConflict(local, row) {
+    const cloudData = row.data || {}, at = row.updated_at;
     const n = d => Object.values(d.cards || {}).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
     openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 10px">Which collection should I keep?</h2>
-      <p class="sub" style="margin-bottom:14px">This phone and your cloud copy both have changes the other doesn't.</p>
+      <p class="sub" style="margin-bottom:14px">This phone and the cloud copy both have changes the other doesn't.</p>
       <div class="panel"><b>This phone</b><p class="small">${n(local)} cards</p></div>
       <div class="panel"><b>Cloud copy</b><p class="small">${n(cloudData)} cards · saved ${esc(new Date(at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</p></div>
       <div class="form"><button class="btn pri" data-pick="combine">Combine both (recommended)</button><button class="btn" data-pick="cloud">Use the cloud copy</button><button class="btn" data-pick="local">Keep this phone's copy</button></div>
@@ -1677,17 +1792,61 @@ const cloud = (() => {
       const p = e.target.closest('[data-pick]')?.dataset.pick; if (!p) return;
       if (p === 'cloud') adopt(cloudData);
       if (p === 'combine') adopt(combine(local, cloudData));
+      setBase(cloudData); setSync({ hash: hash(cloudData), rev: row.rev });
       closeSheet();
-      try { await push(); toast(p === 'cloud' ? 'Using the cloud copy' : p === 'combine' ? 'Combined and synced' : 'Kept this phone’s copy'); } catch (err) { toast('Cloud sync failed: ' + err.message); }
+      try { if (p !== 'cloud') await push(); else synced(row); toast(p === 'cloud' ? 'Using the cloud copy' : p === 'combine' ? 'Combined and synced' : 'Kept this phone’s copy'); } catch (err) { toast('Cloud sync failed: ' + err.message); }
       route();
     };
   }
+  // someone shared their collection with this login
+  function askInvite(inv) {
+    const n = Object.values(S.cards || {}).reduce((a, c) => a + Object.values(c).reduce((x, y) => x + y, 0), 0);
+    openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 10px">Join a shared collection?</h2>
+      <p class="sub" style="margin-bottom:14px">${esc(inv.owner_email || 'Someone')} has shared their collection with you. Join it and you'll both see and tick off the same cards, each from your own login.</p>
+      <div class="form">${n ? `<button class="btn pri" data-join="combine">Join and add my ${n} card${n === 1 ? "" : "s"} to it</button><button class="btn" data-join="replace">Join and leave my cards out</button>` : '<button class="btn pri" data-join="replace">Join the shared collection</button>'}<button class="btn ghost" data-join="no">Not now</button></div>
+      ${n ? '<p class="small" style="margin-top:10px">Your own collection stays in your account either way. You can leave the shared one any time in Settings.</p>' : ''}`);
+    sheetBody.onclick = async e => {
+      const how = e.target.closest('[data-join]')?.dataset.join; if (!how) return;
+      closeSheet(); if (how === 'no') return pull({ quiet: true });
+      const mine = snapshot();
+      try {
+        await rest('rpc/accept_invite', { method: 'POST', body: JSON.stringify({ p_owner: inv.owner_id }) });
+        setSync({ owner: inv.owner_id, ownerEmail: inv.owner_email, invites: [], hash: null, rev: null }); setBase(null);
+        const row = await fetchRow(); if (!row) throw new Error('The shared collection is empty');
+        adopt(how === 'combine' ? combine(mine, row.data || {}) : row.data || {}); setBase(row.data); setSync({ hash: hash(row.data), rev: row.rev });
+        if (how === 'combine') await push(); else synced(row);
+        toast('Joined. You now share a collection with ' + (inv.owner_email || 'them')); route();
+      } catch (err) { toast('Could not join: ' + err.message); }
+      refreshPanel();
+    };
+  }
+  const members = {
+    async invite(email) {
+      const u = await user(); if (!u) throw new Error('Sign in first');
+      email = email.trim().toLowerCase();
+      if (email === (u.email || '').toLowerCase()) throw new Error("That's your own email");
+      await rest('collection_members', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ owner_id: u.id, email }) }).catch(e => { throw new Error(/409/.test(e.message) ? 'Already invited' : e.message); });
+      let emailed = true; try { await sendLink(email); } catch { emailed = false; }
+      setSync({ members: [...(sync.members || []), { email, joined: false }] }); refreshPanel();
+      return emailed;
+    },
+    async remove(email) {
+      const u = await user(); await rest(`collection_members?owner_id=eq.${u.id}&email=eq.${encodeURIComponent(email)}`, { method: 'DELETE' });
+      setSync({ members: (sync.members || []).filter(m => m.email !== email) }); refreshPanel();
+    },
+    // leave the shared collection: this phone keeps a copy, which becomes your own collection again
+    async leave() {
+      const u = await user(); await rest(`collection_members?member_id=eq.${u.id}`, { method: 'DELETE' });
+      setSync({ owner: null, ownerEmail: null, hash: null, rev: null }); setBase(null); inviteShown = true;
+      await pull();
+    },
+  };
   // called after every local save: push real changes a moment later
   function changed() {
     if (!enabled || !sess) return;
     if (hash(snapshot()) === sync.hash) return;
     clearTimeout(pushT);
-    pushT = setTimeout(async () => { if (busy) return changed(); state = 'syncing'; refreshPanel(); try { await push(); state = 'ok'; lastErr = ''; } catch (e) { state = 'error'; lastErr = e.message; } refreshPanel(); }, 2500);
+    pushT = setTimeout(async () => { if (busy) return changed(); busy = true; state = 'syncing'; refreshPanel(); try { await push(); state = 'ok'; lastErr = ''; } catch (e) { state = 'error'; lastErr = e.message; } busy = false; refreshPanel(); }, 2500);
   }
   async function priceHistory(cardId) {
     if (!enabled || !sess) return null;
@@ -1695,11 +1854,11 @@ const cloud = (() => {
   }
   async function valueHistory() {
     if (!enabled || !sess) return null;
-    try { const u = await user(); return await rest(`value_history?select=day,aud&user_id=eq.${u.id}&order=day.asc&limit=1000`); } catch { return null; }
+    try { await user(); return await rest(`value_history?select=day,aud&user_id=eq.${target()}&order=day.asc&limit=1000`); } catch { return null; }
   }
   function status() {
     if (!enabled) return { enabled };
-    return { enabled, signedIn: !!sess, email: sess?.user?.email, state, lastErr, at: sync.at };
+    return { enabled, signedIn: !!sess, email: sess?.user?.email, state, lastErr, at: sync.at, owner: sync.owner || null, ownerEmail: sync.ownerEmail || '', members: sync.members || [], invites: sync.invites || [] };
   }
   let panelHook = null;
   function refreshPanel() { panelHook && panelHook(); }
@@ -1707,7 +1866,7 @@ const cloud = (() => {
     save: async row => { const u = await user(); if (!u) throw new Error('Sign in first'); await rest('shares?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ ...row, user_id: u.id, updated_at: new Date().toISOString() }) }); },
     remove: id => rest(`shares?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' }),
   };
-  return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, shares, onPanel: f => { panelHook = f; } };
+  return { enabled, takeRedirect, sendLink, signOut, pull, changed, priceHistory, valueHistory, status, user, shares, members, onPanel: f => { panelHook = f; } };
 })();
 // market history for any card, from the daily job (public, no sign-in needed). Cached for six hours.
 const MKT = {}; // card|variant -> [{day, aud}] from the market history
@@ -1756,6 +1915,8 @@ if (cloud.enabled) {
   let lastPull = Date.now();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastPull > 60e3) { lastPull = Date.now(); cloud.pull({ quiet: true }); } });
   addEventListener('online', () => cloud.pull({ quiet: true }));
+  // a shared collection: check for the other person's changes every 30 seconds while the app is open
+  setInterval(() => { const st = cloud.status(); if (document.visibilityState === 'visible' && (st.owner || st.members?.some(m => m.joined))) { lastPull = Date.now(); cloud.pull({ quiet: true }); } }, 30e3);
 }
 // quietly retry unmatched imports once a day
 if (S.pending.length && Date.now() - (S.lastRetry || 0) > DAY) { S.lastRetry = Date.now(); save(); retryPending().then(n => n && toast(`${n} imported cards matched now`)).catch(() => {}); }
