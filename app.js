@@ -160,9 +160,16 @@ function variantsFor(cardId, detail, setId) {
   const mainId = mainIds.sort((a, b) => mainIds.filter(x => x === b).length - mainIds.filter(x => x === a).length)[0];
   const isExtra = d => !!(mainId && tp(d) && tp(d) !== mainId && !d.pricing?.tcgplayer);
   const onlyExtra = k => Array.isArray(det) && det.some(d => d?.type === k) && det.filter(d => d?.type === k).every(isExtra);
-  if (v) BASE_VARIANTS.forEach(k => v[k] && !onlyExtra(k) && add(k, VLABEL[k]));
+  // the card database marks every card in some sets as Normal only (late EX, all of XY and Sun & Moon), so reverse
+  // holos go missing and holo rares show as Normal. When that's all it says, use the versions TCGplayer lists instead.
+  const plainOnly = v && BASE_VARIANTS.every(k => k === 'normal' ? true : !v[k])
+    && (!Array.isArray(det) || det.every(d => !d || (d.type === 'normal' && !d.subtype && !d.stamp?.length)));
+  const tpKeys = plainOnly ? [...new Set(Object.entries(detail?.pricing?.tcgplayer || {})
+    .filter(([, o]) => o && typeof o === 'object').map(([k]) => tcgKey(k)))].filter(k => ['normal', 'holo', 'reverse'].includes(k)) : [];
+  if (tpKeys.length) BASE_VARIANTS.forEach(k => tpKeys.includes(k) && add(k, VLABEL[k]));
+  else if (v) BASE_VARIANTS.forEach(k => v[k] && !onlyExtra(k) && add(k, VLABEL[k]));
   // second-generation variant data: pick up stamped / patterned versions as extra slots
-  if (Array.isArray(det)) for (const d of det) {
+  if (Array.isArray(det) && !tpKeys.length) for (const d of det) {
     if (!d || (d.size && d.size !== 'normal') || isExtra(d)) continue;
     const base = BASE_VARIANTS.includes(d.type) ? d.type : null;
     const extras = [d.subtype, ...(d.stamp || [])].filter(Boolean);
