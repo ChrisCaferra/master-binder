@@ -1,0 +1,23 @@
+name: Scanner card pictures
+on:
+  workflow_dispatch: {}
+  push:
+    branches: ['claude/**']
+    paths: ['scripts/scan-fetch.mjs']
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/scan-fetch.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scan-pictures
+          path: out/scan
+          retention-days: 7
