@@ -33,6 +33,8 @@ DESC = {
   'dct_full': lambda im: dctcol(im), 'dct_art': lambda im: dctcol(crop(im, ART)),
   'dct_art12': lambda im: dctcol(crop(im, ART), 12, 5),
   'dct_both': lambda im: zn(np.concatenate([dctcol(im), dctcol(crop(im, ART))])),
+  'dct_tiles': lambda im: zn(np.concatenate([dctcol(im), dctcol(crop(im, ART))] + [dctcol(crop(im, (ART[0] + (ART[2]-ART[0])*i/2, ART[1] + (ART[3]-ART[1])*j/2, ART[0] + (ART[2]-ART[0])*(i+1)/2, ART[1] + (ART[3]-ART[1])*(j+1)/2)), 6, 3, 24) * 0.5 for i in (0, 1) for j in (0, 1)])),
+  'dct_both_q8': lambda im: np.round(zn(np.concatenate([dctcol(im), dctcol(crop(im, ART))])) * 127 / 0.45).clip(-127, 127).astype(np.float32),
   'dct_both_grid': lambda im: zn(np.concatenate([dctcol(im), dctcol(crop(im, ART)), grid(im) * 0.5])),
 }
 def degrade(im, hard):
@@ -65,7 +67,7 @@ for hard in (False, True):
     qi = [degrade(imgs[i], hard) for i in q]
     print(f"\n== {'hard' if hard else 'normal'} photos, {NQ} queries against {len(cards)} cards ==")
     print(f"{'fingerprint':16} top1  top1art top5  top20  bytes")
-    for name, f in DESC.items():
+    for name, f in [(k, DESC[k]) for k in ('dct_both', 'dct_both_q8', 'dct_tiles', 'dct_both_grid')]:
         G = np.array([f(im) for im in imgs]); Q = np.array([f(im) for im in qi])
         nb = G.shape[1] // 8 if G.dtype == bool else G.shape[1]
         order = []
@@ -82,4 +84,3 @@ for hard in (False, True):
 # number-of-dupes info
 G = np.array([DESC['dct_full'](im) for im in imgs]); Gq = np.round(G * 50).astype(np.int8)
 _, cnt = np.unique(Gq, axis=0, return_counts=True); print('\ncards sharing an identical picture with another:', int(cnt[cnt > 1].sum()))
-# touch
