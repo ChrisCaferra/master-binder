@@ -82,3 +82,4 @@ for hard in (False, True):
 # number-of-dupes info
 G = np.array([DESC['dct_full'](im) for im in imgs]); Gq = np.round(G * 50).astype(np.int8)
 _, cnt = np.unique(Gq, axis=0, return_counts=True); print('\ncards sharing an identical picture with another:', int(cnt[cnt > 1].sum()))
+# touch
