@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { makeIndex } from '../../scan/print.js';
 import { identify } from '../../scan/identify.js';
 const truth = JSON.parse(await readFile('out/e2e/truth.json', 'utf8'));
-const idx = JSON.parse(await readFile('scan/cards.json', 'utf8')), ids = idx.cards ? idx.cards.map(c => c[0]) : idx.sets.flatMap(([sid, , , cs]) => cs.map(c => c[3] || `${sid}-${c[0]}`));
+const idx = JSON.parse(await readFile('scan/cards.json', 'utf8')), ids = idx.sets.flatMap(([sid, , , cs]) => cs.map(c => c[3] || `${sid}-${c[0]}`));
 const index = makeIndex(new Int8Array(await readFile('scan/index.bin')));
 let top1 = 0, top5 = 0, found = 0, ms = 0, confident = 0, confidentRight = 0; const scores = [];
 for (const t of truth) {
