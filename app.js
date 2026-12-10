@@ -1159,7 +1159,12 @@ function openSheet(html, onClose) {
   sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30);
 }
 function closeSheet() {
-  if (sheet.hidden) return; sheet.hidden = true; document.body.style.overflow = '';
+  if (sheet.hidden) return;
+  // a copy of the sheet slides out the way it came in, while the real one is already closed
+  const ghost = sheet.cloneNode(true); ghost.removeAttribute('id'); ghost.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+  ghost.classList.add('closing'); ghost.setAttribute('aria-hidden', 'true');
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) { document.body.append(ghost); ghost.querySelector('.sheet-panel').scrollTop = sheet.querySelector('.sheet-panel').scrollTop; setTimeout(() => ghost.remove(), 260); }
+  sheet.hidden = true; document.body.style.overflow = '';
   if (history.state?.sheet) history.back(); // closed with ×, a tap outside or Escape: drop the sheet's history entry
   const f = onSheetClose; onSheetClose = null; f && f(); if (redrawLater) setTimeout(redrawInPlace, 0);
 }

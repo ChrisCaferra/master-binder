@@ -541,3 +541,11 @@ textarea.out{border-radius:20px;padding:12px 16px}
 #alerts.afterfan:not(:empty){margin-top:40px}
 .sheet:not([hidden]) ~ .toast{top:calc(env(safe-area-inset-top) + 14px);bottom:auto;transform:translateX(-50%) translateY(-14px)}
 .sheet:not([hidden]) ~ .toast.show{transform:translateX(-50%)}
+
+/* card sheet: the backdrop fades in, and on close (×, tap outside, Back) the sheet slides out the way it came in */
+.sheet-back{animation:fadein .28s ease-out}
+.sheet.closing{z-index:49;pointer-events:none}
+.sheet.closing .sheet-panel{animation:down .24s cubic-bezier(.4,0,1,1) forwards}
+.sheet.closing .sheet-back{animation:fadeout .24s ease-in forwards}
+@keyframes down{to{transform:translateY(60px);opacity:0}}
+@keyframes fadeout{to{opacity:0}}
