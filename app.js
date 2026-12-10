@@ -99,6 +99,9 @@ async function getFx() {
   try { const j = await cached('fx', FX_URL, TTL.fx); return { AUD: j.rates.AUD, EUR: j.rates.EUR, date: j.date }; }
   catch { return { ...FX_FALLBACK, date: 'offline estimate', fallback: true }; }
 }
+// how many cards to fetch at once when a whole set loads. Over HTTP/2 (if the card database offers it) more than the
+// old 6 at a time go out together; on a connection that can't, the browser simply queues the rest
+const CARD_POOL = 12;
 async function pool(items, n, fn, onEach) {
   const out = new Array(items.length); let i = 0, done = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
@@ -247,7 +250,21 @@ function priceFor(cardId, vkey, detail, fx) {
 /* ---------- history (daily snapshots kept on this device) ---------- */
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function pushPoint(arr, v, max) { const d = today(); v = Math.round(v * 100) / 100; if (arr.length && arr[arr.length - 1][0] === d) arr[arr.length - 1][1] = v; else arr.push([d, v]); while (arr.length > max) arr.shift(); return arr; }
-function recordPrice(key, v) { if (v == null || isNaN(v)) return; S.ph[key] = pushPoint(S.ph[key] || [], v, 400); }
+// the phone keeps only recent prices (enough for movers and alerts); longer charts come from the cloud market history.
+// A year of daily prices for every card would outgrow the browser's storage (about 5 MB on iPhone).
+const PH_DAYS = 45;
+function recordPrice(key, v) { if (v == null || isNaN(v)) return; S.ph[key] = pushPoint(S.ph[key] || [], v, PH_DAYS); }
+function trimPh() {
+  let n = 0;
+  for (const k of Object.keys(S.ph || {})) {
+    const [id, v] = k.split('|');
+    if (!qty(id, v) && !S.want[id] && !(k in S.paid)) { delete S.ph[k]; n++; continue; }
+    if (S.ph[k].length > PH_DAYS) { S.ph[k] = S.ph[k].slice(-PH_DAYS); n++; }
+  }
+  return n;
+}
+const CPH = {}; // card|variant -> your own cloud price history, kept in memory only
+if (trimPh()) save(); // one-off shrink for collections saved before the cap
 function sparkSVG(points, h = 44) {
   if (!points || points.length < 2) return '';
   const vs = points.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1, n = points.length - 1;
@@ -257,11 +274,13 @@ function sparkSVG(points, h = 44) {
 }
 /* ---------- price history chart (card sheet) ---------- */
 const RANGES = [['7D', 7], ['1M', 30], ['3M', 91], ['1Y', 365], ['All', 1e5]];
+// '2026-12-09' reads as '9 Dec 2026'; words like 'manual' pass through
+const niceDate = s => /^\d{4}-\d\d-\d\d/.test(String(s || '')) ? fmtDay(String(s).slice(0, 10), true) : String(s ?? '');
 const fmtDay = (s, long) => new Date(s + 'T00:00').toLocaleDateString('en-AU', long ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
 function drawPriceChart(box, cardId, priced, d, fx, pc) {
   if (!box) return;
   const cur = priced.find(x => x.v.key === pc.v) || priced[0];
-  const series = k => MKT[k] ? mergeSeries(S.ph[k], MKT[k].filter(r => !(S.ph[k] || []).some(p => p[0] === r.day)), 400) : (S.ph[k] || []);
+  const series = k => { let a = S.ph[k] || []; if (CPH[k]) a = mergeSeries(a, CPH[k].filter(r => !a.some(p => p[0] === r.day)), 400); if (MKT[k]) a = mergeSeries(a, MKT[k].filter(r => !a.some(p => p[0] === r.day)), 400); return a; };
   const all = series(cardId + '|' + pc.v).filter(p => p[1] != null);
   const days = RANGES.find(r => r[0] === pc.range)[1];
   const cut = new Date(Date.now() - days * DAY).toISOString().slice(0, 10);
@@ -407,8 +426,10 @@ async function fillHomeExtras(fx, tok) {
   if (tok !== routeToken) return;
   const hits = want.filter(r => r.hit);
   const mrow = x => { const d = meta[x.id]; const c = x.abs > 0 ? 'up' : 'down'; return `<button class="mover" data-card="${esc(x.id)}"><span class="mthumb">${artImg(d?.image, 'low')}</span><span class="mname">${esc(d?.name || x.id)}<span class="small">${esc(keyShort(x.v))} · ${aud(x.now)}</span></span><span class="mchg ${c}">${c === 'up' ? '▲' : '▼'} ${Math.abs(x.pct).toFixed(1)}%</span></button>`; };
+  // a price alert sits up top; movers and the want list come after your sets
+  const al = $('#alerts');
+  if (al) { al.innerHTML = hits.length ? `<button class="alertbar" data-jump="want"><b>🔔 ${hits.length} want list ${hits.length === 1 ? 'card is' : 'cards are'} under your price</b><span>${hits.slice(0, 2).map(r => esc(r.name)).join(', ')}${hits.length > 2 ? ' and more' : ''}</span></button>` : ''; al.onclick = e => { if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' }); }; }
   box.innerHTML = `
-    ${hits.length ? `<button class="alertbar" data-jump="want"><b>🔔 ${hits.length} want list ${hits.length === 1 ? 'card is' : 'cards are'} under your price</b><span>${hits.slice(0, 2).map(r => esc(r.name)).join(', ')}${hits.length > 2 ? ' and more' : ''}</span></button>` : ''}
     ${mv.up.length || mv.down.length ? `<div class="sec"><h2>Movers this week</h2><span class="small">Your cards</span></div>
       <div class="movers">${mv.up.length ? `<div class="mcol"><div class="mhd up">Up</div>${mv.up.map(mrow).join('')}</div>` : ''}${mv.down.length ? `<div class="mcol"><div class="mhd down">Down</div>${mv.down.map(mrow).join('')}</div>` : ''}</div>` : ''}
     <div class="sec" id="want"><h2>Want list</h2>${want.length ? '<button id="sharewant">Share</button>' : ''}</div>
@@ -434,7 +455,7 @@ async function buildShare(kind, scope) {
   const owner = (S.settings.shareName || '').trim();
   if (kind === 'set') {
     const set = await getSet(scope), det = {};
-    await pool(set.cards, 6, async c => { try { det[c.id] = await getCard(c.id); } catch {} });
+    await pool(set.cards, CARD_POOL, async c => { try { det[c.id] = await getCard(c.id); } catch {} });
     const m = computeSet(set, det, fx);
     return { kind, owner, title: set.name, set: { name: set.name, logo: set.logo || '', logoSrc: LOCAL_LOGOS.has(set.id) ? new URL(`logos/${set.id}.webp`, location.href).href : set.logo ? set.logo + '.webp' : '', serie: set.serie?.name || '' }, at: today(),
       stats: { base: [m.baseOwned, m.baseTotal], master: [m.mOwned, m.mTotal], value: r2(m.value), cards: m.rows.filter(r => r.ownedAny).length },
@@ -511,7 +532,7 @@ async function viewSetBinder(id, tok) {
   const [set, fx] = await Promise.all([getSet(id), getFx()]);
   if (tok !== routeToken) return;
   const details = {};
-  await pool(set.cards, 6, async c => { try { details[c.id] = await getCard(c.id); } catch {} });
+  await pool(set.cards, CARD_POOL, async c => { try { details[c.id] = await getCard(c.id); } catch {} });
   if (tok !== routeToken) return;
   let page = 0;
   const slotsFor = () => {
@@ -742,7 +763,7 @@ async function viewMon(n, tok) {
   });
   if (stale.length) {
     let last = 0;
-    await pool(stale, 6, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
+    await pool(stale, CARD_POOL, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
       if (tok !== routeToken) return;
       $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
       $('#progbar').style.width = pct(done, total) + '%';
@@ -781,6 +802,24 @@ function placeThumbs() {
   addEventListener('resize', kick); document.fonts?.ready.then(kick); }
 /* ---------- routing ---------- */
 let routeToken = 0;
+// each history entry remembers how far down you were, so Back lands where you left off
+let navDepth = -1, navKey = null, navSeq = 0;
+const scrollAt = new Map();
+addEventListener('scroll', () => { if (navKey) scrollAt.set(navKey, scrollY); }, { passive: true });
+function restoreScroll(y, tok) {
+  if (!y) return;
+  let stop = false; const quit = () => { stop = true; };
+  addEventListener('touchstart', quit, { once: true, passive: true }); addEventListener('wheel', quit, { once: true, passive: true });
+  const t0 = Date.now();
+  const tick = () => {
+    if (stop || tok !== routeToken || Date.now() - t0 > 4000) return;
+    if (document.documentElement.scrollHeight >= y + innerHeight - 2) { scrollTo(0, y); return; }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}
+// the back arrow on a set or Pokémon page goes back to wherever you came from (Binder, Sets, a search)
+view.addEventListener('click', e => { const b = e.target.closest('a.back'); if (b && history.state?.d > 0) { e.preventDefault(); history.back(); } });
 function route() {
   // returning from an email sign-in link (fresh load or same tab)
   if (cloud.enabled && /access_token=|error_description=/.test(location.hash)) {
@@ -794,8 +833,13 @@ function route() {
   document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
   closeSheet();
   const tok = ++routeToken;
+  let st = history.state;
+  if (!st || st.d == null) { st = { ...(st || {}), d: navDepth + 1, k: Date.now() + '-' + navSeq++ }; try { history.replaceState(st, ''); } catch {} }
+  navDepth = st.d; navKey = st.k;
+  const backTo = scrollAt.get(st.k);
   window.scrollTo(0, 0);
   const r = p === 'mon' && a ? viewMon(decodeURIComponent(a), tok) : p === 'mons' ? viewMons(tok) : p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
+  restoreScroll(backTo, tok);
   return Promise.resolve(r).catch(e => {
     if (tok !== routeToken) return;
     console.warn(e);
@@ -847,12 +891,13 @@ async function viewBinder(tok) {
     </section>
     ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
     ${fan}
-    <div id="extras" style="margin-top:${top.length ? 40 : 0}px"></div>
+    <div id="alerts" class="${top.length ? 'afterfan' : ''}"></div>
     ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
     ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
       ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
     ${monIds.length ? `<div class="sec" style="margin-top:28px"><h2>Your Pokémon</h2><a href="#/mons">All Pokémon</a></div>${monIds.map(n => monRow(n, monSums()[n])).join('')}` : ''}
-    <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(fx.date)}). A guide, not local sale prices.</p>`;
+    <div id="extras" style="margin-top:${sums.length || monIds.length ? 0 : top.length ? 40 : 0}px"></div>
+    <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(niceDate(fx.date))}). A guide, not local sale prices.</p>`;
   fillHomeExtras(fx, tok);
   if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
   view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
@@ -905,6 +950,7 @@ function setRow(id, name, logo, sum, count) {
 }
 
 /* ---------- all sets ---------- */
+const seriesOpen = new Map(); // series you opened or closed, kept while the app is open
 async function viewSets(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('sets')}
     <input class="field" id="q" type="search" placeholder="Find a set, e.g. Surging Sparks" autocomplete="off" aria-label="Find a set">
@@ -917,11 +963,12 @@ async function viewSets(tok) {
     box.innerHTML = series.map((s, i) => {
       const sets = [...(s.sets || [])].reverse().filter(x => !q || normName(x.name).includes(q) || x.id.toLowerCase().includes(q));
       if (!sets.length) return '';
-      return `<details class="serie" ${i < 2 || q ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span>${sets.length} ${sets.length === 1 ? 'set' : 'sets'}</span></summary>
+      return `<details class="serie" data-s="${esc(s.id)}" ${q || (seriesOpen.has(s.id) ? seriesOpen.get(s.id) : i < 2) ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span>${sets.length} ${sets.length === 1 ? 'set' : 'sets'}</span></summary>
         <div class="setgrid">${sets.map(x => setRow(x.id, x.name, x.logo, S.summaries[x.id], x.cardCount)).join('')}</div></details>`;
     }).join('') || '<div class="empty" style="margin-top:20px">No sets match that.</div>';
   };
   render('');
+  box.addEventListener('toggle', e => { if (!$('#q').value.trim() && e.target.dataset.s) seriesOpen.set(e.target.dataset.s, e.target.open); }, true);
   $('#q').addEventListener('input', e => render(e.target.value));
 }
 
@@ -992,11 +1039,14 @@ async function viewSet(id, tok) {
     <div class="grid v${setUI.view}" id="grid"></div>`;
 
   let model, wasDone = null;
+  const checkDone = () => {
+    const done = { base: model.baseOwned >= model.baseTotal && model.baseTotal > 0, master: model.mOwned >= model.mTotal && model.mTotal > 0 };
+    if (!stale.length) { if (wasDone && !wasDone.master && done.master) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`); else if (wasDone && !wasDone.base && done.base) celebrate(`${set.name} base set complete`, `All ${model.baseTotal} numbered cards. On to the master set.`); wasDone = done; }
+  };
   const draw = () => {
     model = computeSet(set, details, fx);
     $('#meters').innerHTML = metersHTML(model, stale.length > 0);
-    const done = { base: model.baseOwned >= model.baseTotal && model.baseTotal > 0, master: model.mOwned >= model.mTotal && model.mTotal > 0 };
-    if (!stale.length) { if (wasDone && !wasDone.master && done.master) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`); else if (wasDone && !wasDone.base && done.base) celebrate(`${set.name} base set complete`, `All ${model.baseTotal} numbered cards. On to the master set.`); wasDone = done; }
+    checkDone();
     $('#grid').className = 'grid v' + setUI.view;
     { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
       lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
@@ -1009,6 +1059,19 @@ async function viewSet(id, tok) {
     if (setUI.sort === 'price') rows = [...rows].sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
     if (setUI.sort === 'name') rows = [...rows].sort((a, b) => a.c.name.localeCompare(b.c.name));
     $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(setUI.q)}”.` : EMPTY[setUI.filter]}</div>`;
+    if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
+  };
+  // after a tick only the tapped card, the stat tiles and the filter counts change: redrawing the whole grid of a
+  // 250 card set took a quarter of a second on a mid-range phone. The card stays put even if it no longer matches
+  // the filter, so the grid doesn't shift under your thumb; it tidies up on the next filter, sort or search.
+  const refresh = cid => {
+    const tile = $('#grid').querySelector(`.pip[data-id="${CSS.escape(cid)}"]`)?.closest('.tile');
+    if (!tile) return draw();
+    model = computeSet(set, details, fx);
+    $('#meters').innerHTML = metersHTML(model, stale.length > 0);
+    for (const [k, , fn] of FILTERS) $(`[data-f="${k}"] .cnt`).textContent = model.rows.filter(fn).length;
+    const row = model.rows.find(r => r.c.id === cid); if (row) tile.outerHTML = cardTile(row);
+    checkDone();
     if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
   };
   draw();
@@ -1029,8 +1092,8 @@ async function viewSet(id, tok) {
     const pip = e.target.closest('.pip');
     if (pip) {
       const { id: cid, v } = pip.dataset, before = qty(cid, v), label = pip.dataset.l, name = pip.dataset.n, anyBefore = !pip.closest('.tile')?.classList.contains('none');
-      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); draw(); popPip(cid, v, anyBefore);
-      toast(`${before ? 'Removed' : 'Added'} ${name} · ${label}`, () => { setQty(cid, v, before); draw(); });
+      setQty(cid, v, before ? 0 : 1); if (navigator.vibrate) navigator.vibrate(8); refresh(cid); popPip(cid, v, anyBefore);
+      toast(`${before ? 'Removed' : 'Added'} ${name} · ${label}`, () => { setQty(cid, v, before); refresh(cid); });
       return;
     }
     const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, set, details, fx, draw);
@@ -1038,7 +1101,7 @@ async function viewSet(id, tok) {
 
   if (stale.length) {
     let last = 0;
-    await pool(stale, 6, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
+    await pool(stale, CARD_POOL, async c => { const d = await getCard(c.id); if (d) details[c.id] = d; }, (done, total) => {
       if (tok !== routeToken) return;
       $('#progtxt').textContent = `Loading versions and prices ${done} of ${total}`;
       $('#progbar').style.width = pct(done, total) + '%';
@@ -1136,7 +1199,7 @@ async function openCard(cardId, set, details, fx, redraw) {
             ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this version</button>` : ''}</div></details>
         </div>`; }).join('')}
       <form class="form" id="addv" style="margin-top:18px"><label>Add another version of this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form>
-      <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(String(d.pricing.tcgplayer.updated).slice(0, 10)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
+      <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(niceDate(d.pricing.tcgplayer.updated)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
     </div>`;
     save();
     if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
@@ -1157,7 +1220,7 @@ async function openCard(cardId, set, details, fx, redraw) {
   cloud.priceHistory(cardId).then(rows => {
     if (!rows?.length) return;
     const byV = {}; for (const r of rows) (byV[r.variant] ||= []).push(r);
-    for (const [v, list] of Object.entries(byV)) S.ph[cardId + '|' + v] = mergeSeries(S.ph[cardId + '|' + v], list, 365);
+    for (const [v, list] of Object.entries(byV)) CPH[cardId + '|' + v] = list;
     if (!sheet.hidden && openCard.current === openedFor) render();
   });
   sheetBody.onclick = e => {
@@ -1214,7 +1277,7 @@ function setMenu(set, getModel, redraw) {
       try { await navigator.clipboard.writeText(txt); toast(`Copied ${lines.length} cards`); } catch { ta.select(); toast('Select and copy the list below'); }
     }
     if (e.target.id === 'shareset') { closeSheet(); openShare('set', set.id, set.name); return; }
-    if (e.target.id === 'refresh') { e.target.disabled = true; await getSet(set.id, true).catch(() => {}); await pool(set.cards, 6, c => getCard(c.id, true)); closeSheet(); route(); }
+    if (e.target.id === 'refresh') { e.target.disabled = true; await getSet(set.id, true).catch(() => {}); await pool(set.cards, CARD_POOL, c => getCard(c.id, true)); closeSheet(); route(); }
   };
   sheetBody.onsubmit = e => {
     e.preventDefault(); const fd = new FormData(e.target); const label = fd.get('label').trim(); if (!label) return;
@@ -1499,7 +1562,7 @@ async function viewSettings(tok) {
         <label>Price source<select id="src"><option value="tcgplayer">TCGplayer (US market, USD)</option><option value="cardmarket">Cardmarket (EU market, EUR)</option></select></label>
         <label>Exchange rate, 1 USD in AUD<input type="number" id="fxo" step="0.0001" min="0.5" max="3" inputmode="decimal" placeholder="${fx.manual ? '' : fx.AUD.toFixed(4) + ' (live)'}" value="${esc(S.settings.fxOverride ?? '')}"></label>
       </div>
-      <p class="note">No free source offers Australian prices. Values are US (or EU) market prices converted to AUD at the daily rate${fx.date ? ` (${esc(fx.date)})` : ''}. Treat them as a guide. Use a card's manual price when you know the local value.</p>
+      <p class="note">No free source offers Australian prices. Values are US (or EU) market prices converted to AUD at the daily rate${fx.date ? ` (${esc(niceDate(fx.date))})` : ''}. Treat them as a guide. Use a card's manual price when you know the local value.</p>
     </div>
     <div class="panel"><h2>Data</h2><p class="small">Card data and images: TCGdex. Exchange rates: Frankfurter. Not affiliated with or endorsed by The Pokémon Company.</p>
       <div class="row"><button class="btn" id="clrcache">Clear cached card data</button></div>
@@ -1615,7 +1678,8 @@ const cloud = (() => {
   // only the parts that matter decide whether two copies differ; caches and history don't
   const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
   const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {}, w: d.want || {}, pd: d.paid || {}, sh: d.myShares || [], ...(Object.keys(d.mons || {}).length ? { mo: d.mons } : {}) }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
-  const snapshot = () => { const { summaries, ...rest } = S; return rest; };
+  // price history stays on the device: the cloud has its own, and sending it made every sync bigger
+  const snapshot = () => { const { summaries, ph, ...rest } = S; return rest; };
   const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length;
 
   function takeRedirect() {
@@ -1727,8 +1791,9 @@ const cloud = (() => {
   }
   function afterPush() { if (typeof refreshShares === 'function') setTimeout(() => refreshShares().catch(() => {}), 500); }
   function adopt(data) {
-    const keep = S.summaries;
+    const keep = S.summaries, ph = S.ph;
     S = Object.assign(blankStore(), data); S.summaries = keep || {}; S.settings = Object.assign(blankStore().settings, S.settings || {});
+    S.ph = Object.keys(ph || {}).length ? ph : (data.ph || {}); trimPh();
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {}
   }
   function combine(a, b) {
@@ -1925,8 +1990,11 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadSW = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
     reg.update().catch(() => {});
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    navigator.serviceWorker.ready.then(r => r.active?.postMessage('mb-check'));
+    // the app opens from its cache; the service worker checks for a newer version on each open and when you come back to it
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { reg.update().catch(() => {}); reg.active?.postMessage('mb-check'); } });
   }).catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'mb-updated') toast('New version ready', () => location.reload(), 'Refresh', 15000); });
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) toast('New version ready', () => location.reload(), 'Refresh', 15000); });
 }
 }

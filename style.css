@@ -536,3 +536,8 @@ textarea.out{border-radius:20px;padding:12px 16px}
 .hhlist li{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--edge)}
 .hhlist li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hhbox .form{margin-top:12px}
+
+/* refinements: price alert under the card fan, toast clear of an open card sheet */
+#alerts.afterfan:not(:empty){margin-top:40px}
+.sheet:not([hidden]) ~ .toast{top:calc(env(safe-area-inset-top) + 14px);bottom:auto;transform:translateX(-50%) translateY(-14px)}
+.sheet:not([hidden]) ~ .toast.show{transform:translateX(-50%)}
