@@ -19,6 +19,14 @@ Android: open in Chrome > menu > Install app.
 - Prices are TCGplayer US market prices (or Cardmarket EU, switchable) converted to AUD. A guide, not Australian sale prices.
 - Your collection is stored in the browser on your device. Use Settings > Download backup regularly.
 
+## Card scanner
+Search > camera button. Point the phone at a card: it finds the card's edges, flattens it and matches the picture
+against a fingerprint of every English card (scan/index.bin, about 4 MB, loaded on first scan and then cached).
+When reprints share the same picture, it reads the printed number to pick the right one. All on the phone, no server.
+- The fingerprints are rebuilt every Tuesday by the "Scanner index" GitHub Action, so new sets become scannable
+  (run it by hand from the Actions tab after a set releases).
+- scripts/scan/photos.py and e2e.mjs test the scanner on fake phone photos; they run when the scanner code changes.
+
 ## Collectr import
 Settings > Import from Collectr > choose the CSV export. Matches on Set + Card Number, falls back to card name.
 Rows whose set isn't in TCGdex yet are kept and retried automatically once a day.

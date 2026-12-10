@@ -447,7 +447,9 @@ textarea.out{border-radius:20px;padding:12px 16px}
 .scanview{position:relative;margin:14px auto 0;aspect-ratio:3/4;width:100%;max-width:calc(56svh * .75);border-radius:26px;overflow:hidden;background:#000}
 .scanview video{width:100%;height:100%;object-fit:cover;display:block}
 .scanframe{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
-.scanframe i{height:84%;aspect-ratio:63/88;border-radius:14px;box-shadow:0 0 0 2000px rgba(0,0,0,.5),0 0 18px rgba(122,252,255,.35);outline:2px solid rgba(122,252,255,.9);outline-offset:-1px}
+.scanframe i{height:70%;aspect-ratio:63/88;border-radius:14px;border:2px dashed rgba(255,255,255,.35);transition:opacity .2s}
+.scanview.track .scanframe i{opacity:0}
+.scanquad{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .scanmsg{position:absolute;left:0;right:0;bottom:12px;margin:0;text-align:center;font:600 13px "Inter";text-shadow:0 1px 6px #000}
 .scanbtns{display:flex;justify-content:center;margin:14px 0 6px}
 .shutter{width:72px;height:72px;border-radius:50%;border:3px solid #fff;background:radial-gradient(circle,#fff 0 58%,transparent 60%);cursor:pointer;box-shadow:0 0 22px rgba(122,252,255,.25)}
@@ -458,6 +460,9 @@ textarea.out{border-radius:20px;padding:12px 16px}
 .scanfix{display:grid;gap:8px;margin-bottom:12px}
 .field.nosrch{background-image:none;padding-left:18px}
 .scangrid{margin-top:10px}
+.scanmore{margin:16px 0 0}
+.grid.scanbest{grid-template-columns:minmax(0,180px);justify-content:center}
+.scanagain{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:center;margin:16px 0 6px}
 .scangrid .tile.best .art{box-shadow:0 0 0 2px var(--cyan),0 8px 24px rgba(122,252,255,.25)}
 /* bottom menu: a soft glow sits behind the active item and slides between them (no ring) */
 .tabbar{isolation:isolate}
