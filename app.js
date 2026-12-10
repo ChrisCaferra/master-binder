@@ -1153,8 +1153,20 @@ function cardTile(r) {
 /* ---------- sheets ---------- */
 const sheet = $('#sheet'), sheetBody = $('#sheet-body');
 let onSheetClose = null;
-function openSheet(html, onClose) { sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30); }
-function closeSheet() { if (sheet.hidden) return; sheet.hidden = true; document.body.style.overflow = ''; const f = onSheetClose; onSheetClose = null; f && f(); if (redrawLater) setTimeout(redrawInPlace, 0); }
+// an open sheet gets its own history entry, so the phone's back button (or swipe back) just closes it
+function openSheet(html, onClose) {
+  if (sheet.hidden && !history.state?.sheet) try { history.pushState({ ...(history.state || {}), sheet: 1 }, ''); } catch {}
+  sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30);
+}
+function closeSheet() {
+  if (sheet.hidden) return; sheet.hidden = true; document.body.style.overflow = '';
+  if (history.state?.sheet) history.back(); // closed with ×, a tap outside or Escape: drop the sheet's history entry
+  const f = onSheetClose; onSheetClose = null; f && f(); if (redrawLater) setTimeout(redrawInPlace, 0);
+}
+addEventListener('popstate', e => {
+  if (!sheet.hidden && !e.state?.sheet) closeSheet(); // back pressed while a sheet is open
+  else if (e.state?.sheet && sheet.hidden) history.back(); // landed on a closed sheet's old entry: step past it
+});
 sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
