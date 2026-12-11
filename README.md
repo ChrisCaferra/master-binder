@@ -28,3 +28,9 @@ Settings > Share this collection > enter their email > Invite. They get a sign-i
 and it asks them to join. You both then see and edit the same collection from your own logins.
 Edits made at the same time are merged card by card; if you both change the very same card, the most recent save wins.
 Needs section 7 of supabase/schema.sql (run the whole file again in the Supabase SQL editor, it's safe to re-run).
+
+## Custom collections
+Sets > Collections > name one (e.g. Pink Pokémon) > Create. Then tap + Add cards, find cards in Search, Sets or a Pokémon page,
+and tap Add a copy in the card's sheet. Copies in a custom collection are kept apart from their sets: they don't tick off
+the card or count toward a master set, and their value shows separately on the Binder. They sync and are shared with your
+household like the rest of your collection, with no database changes needed.
