@@ -367,7 +367,7 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .bv-nav .iconbtn{font-size:22px}
 .bv-nav .iconbtn:disabled{opacity:.35}
 /* collect by Pokémon */
-.segtabs{display:grid;grid-template-columns:1fr 1fr;margin:-4px 0 14px;padding:3px;border-radius:12px;background:var(--glass2)}
+.segtabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;margin:-4px 0 14px;padding:3px;border-radius:12px;background:var(--glass2)}
 .segtabs a{display:flex;justify-content:center;align-items:center;min-height:38px;border-radius:9px;font:600 14px "Inter";color:#a6a7b6}
 .segtabs a[aria-selected=true]{background:#fff;color:#0a0b10}
 .segtabs a:focus-visible{outline:2px solid var(--cyan)}
@@ -549,3 +549,41 @@ textarea.out{border-radius:20px;padding:12px 16px}
 .sheet.closing .sheet-back{animation:fadeout .24s ease-in forwards}
 @keyframes down{to{transform:translateY(60px);opacity:0}}
 @keyframes fadeout{to{opacity:0}}
+
+/* card sheet: set copies sit right under the card picture; adding your own version folds away under them */
+.cs .vrows{margin-top:6px}
+.cs .vrows .vr:first-child{margin-top:4px}
+.addv{margin-top:10px;font-size:13px}
+.addv summary{cursor:pointer;list-style:none;color:var(--cyan);font-weight:600;padding:8px 2px}.addv summary::-webkit-details-marker{display:none}
+.addv .form{margin-top:4px}
+
+/* custom collections: copies kept apart from the set */
+.colls{margin-top:22px;padding:4px 14px 14px;border-radius:var(--r);background:var(--glass);border:1px solid var(--edge)}
+.colls .sec{margin:12px 0 8px}
+.colls.adding{margin-top:16px;border:1.5px solid transparent;background:linear-gradient(#14151c,#14151c) padding-box,var(--foil) border-box}
+.colls .cr{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--edge)}
+.colls .crn{display:grid;gap:2px;min-width:0}
+.colls .crn b{font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.colls .crn .small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.colls .addc{margin-top:12px}
+.colls .addrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.colls .addrow label,.colls .newc{display:grid;gap:4px;font-size:12px;color:var(--mute);font-weight:600}
+.colls .addrow select{width:100%}
+.colls .newc[hidden]{display:none}
+.colls>.small{margin:10px 0 0}
+.newcoll{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:8px}
+.newcoll .field.plain{padding-left:16px;background-image:none}
+.collrow .mthumb{width:40px;flex:none}
+.collbar{display:flex;align-items:center;gap:12px;margin:14px 0 4px}
+.cvnote{margin:6px 0 0}
+.cvnote b{color:var(--ink)}
+/* while filling a collection: a bar above the tabs, from any screen */
+.addbar{position:fixed;left:12px;right:12px;bottom:calc(var(--tab) + var(--sab) + 10px);z-index:35;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  max-width:616px;margin:0 auto;padding:10px 10px 10px 16px;border-radius:18px;background:rgba(20,21,28,.94);backdrop-filter:blur(18px);border:1.5px solid transparent;
+  background:linear-gradient(rgba(20,21,28,.96),rgba(20,21,28,.96)) padding-box,var(--foil) border-box;box-shadow:0 12px 30px rgba(0,0,0,.5);font-size:14px}
+.addbar>span{display:grid;gap:2px;min-width:0}
+.addbar .small{font-size:12px}
+.addbar .btn{min-height:38px;padding:6px 16px;flex:none}
+body.adding{padding-bottom:calc(var(--tab) + var(--sab) + 90px)}
+body.adding .toast{bottom:calc(var(--tab) + var(--sab) + 84px)}
+.cs .colls .sec h2{font:700 17px var(--display);margin:0;letter-spacing:-.01em}

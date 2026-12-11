@@ -32,10 +32,11 @@ function toast(msg, undo, label = 'Undo', ms) {
 
 /* ---------- collection store (localStorage) ---------- */
 const KEY = 'mb.collection.v1';
-function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, want: {}, paid: {}, myShares: [], mons: {}, settings: { source: 'tcgplayer', fxOverride: null } }; }
+function blankStore() { return { v: 1, cards: {}, cardCustom: {}, setRules: {}, priceOverride: {}, summaries: {}, names: {}, pending: [], history: [], ph: {}, want: {}, paid: {}, myShares: [], mons: {}, colls: {}, settings: { source: 'tcgplayer', fxOverride: null } }; }
 let S = blankStore();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
 S.settings = Object.assign(blankStore().settings, S.settings || {});
+S.colls ||= {};
 let saveT;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage is full or blocked'); } cloud.changed(); }, 150); }
 function qty(cardId, v) { return S.cards[cardId]?.[v] || 0; }
@@ -49,6 +50,34 @@ function setQty(cardId, v, n) {
   save();
 }
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+
+/* ---------- custom collections ---------- */
+// Your own themed collections, e.g. Pink Pokémon. A copy added to one is a separate card: it never ticks off the card
+// in its set, never counts toward a master set or a Pokémon page, and its value is shown apart from the set value.
+// S.colls[id] = { name, t, cards: { [cardId]: { at, name, img, set, no, v: { [version]: qty } } } }
+const collUI = { adding: null, last: null, sort: 'new' }; // adding: the collection you're filling from Search, Sets or a Pokémon page
+const collList = () => Object.entries(S.colls || {}).map(([id, c]) => ({ id, ...c })).sort((a, b) => (b.t || 0) - (a.t || 0));
+const newCollId = () => { const a = new Uint8Array(6); crypto.getRandomValues(a); return 'k' + [...a].map(b => b.toString(36).padStart(2, '0')).join(''); };
+const collQty = (cid, cardId, v) => S.colls?.[cid]?.cards?.[cardId]?.v?.[v] || 0;
+const inAnyColl = (cardId, v) => Object.values(S.colls || {}).some(c => (c.cards?.[cardId]?.v?.[v] || 0) > 0);
+const collCount = c => Object.values(c?.cards || {}).reduce((a, e) => a + Object.values(e.v || {}).reduce((x, y) => x + y, 0), 0);
+// a quick value from the last known prices, so the Binder can show it without loading every card
+const collValue = c => { let t = 0; for (const [id, e] of Object.entries(c?.cards || {})) for (const [v, q] of Object.entries(e.v || {})) { const p = lastPrice(id + '|' + v); if (p != null) t += p * q; } return t; };
+function makeColl(name) {
+  name = String(name || '').trim().slice(0, 40); if (!name) return null;
+  const id = newCollId(); S.colls[id] = { name, t: Date.now(), cards: {} }; save(); return id;
+}
+function setCollQty(cid, cardId, v, n, meta) {
+  const col = S.colls[cid]; if (!col) return;
+  n = Math.max(0, Math.min(999, n | 0));
+  const cards = col.cards ||= {};
+  const e = cards[cardId] || (cards[cardId] = { at: Date.now(), v: {} });
+  if (meta) for (const k of ['name', 'img', 'set', 'no']) if (meta[k]) e[k] = meta[k];
+  e.v ||= {};
+  if (n) e.v[v] = n; else delete e.v[v];
+  if (!Object.keys(e.v).length) delete cards[cardId];
+  save();
+}
 
 /* ---------- IndexedDB cache ---------- */
 const idb = (() => {
@@ -258,7 +287,7 @@ function trimPh() {
   let n = 0;
   for (const k of Object.keys(S.ph || {})) {
     const [id, v] = k.split('|');
-    if (!qty(id, v) && !S.want[id] && !(k in S.paid)) { delete S.ph[k]; n++; continue; }
+    if (!qty(id, v) && !S.want[id] && !(k in S.paid) && !inAnyColl(id, v)) { delete S.ph[k]; n++; continue; }
     if (S.ph[k].length > PH_DAYS) { S.ph[k] = S.ph[k].slice(-PH_DAYS); n++; }
   }
   return n;
@@ -644,7 +673,7 @@ async function setIndex() {
 }
 const cardSetId = c => c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -(c.localId.length + 1)) : setOf(c.id);
 const isFollowed = n => !!S.mons?.[n];
-const monTabs = on => `<div class="segtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a></div>`;
+const monTabs = on => `<div class="segtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a><a href="#/colls" role="tab" aria-selected="${on === 'colls'}">Collections</a></div>`;
 function monRow(n, sum) {
   const p = sum?.cards?.[1] ? pct(sum.cards[0], sum.cards[1]) : 0;
   return `<a class="setrow monrow" href="#/mon/${n}">
@@ -829,7 +858,7 @@ function route() {
   }
   const h = location.hash.replace(/^#\/?/, '');
   const [p, a] = h.split('/');
-  const tab = ['set', 'binder', 'mons', 'mon'].includes(p) ? 'sets' : (p || 'home');
+  const tab = ['set', 'binder', 'mons', 'mon', 'colls', 'coll'].includes(p) ? 'sets' : (p || 'home');
   document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
   closeSheet();
   const tok = ++routeToken;
@@ -838,7 +867,8 @@ function route() {
   navDepth = st.d; navKey = st.k;
   const backTo = scrollAt.get(st.k);
   window.scrollTo(0, 0);
-  const r = p === 'mon' && a ? viewMon(decodeURIComponent(a), tok) : p === 'mons' ? viewMons(tok) : p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
+  drawAddBar(p === 'coll' ? decodeURIComponent(a || '') : null);
+  const r = p === 'colls' ? viewColls(tok) : p === 'coll' && a ? viewColl(decodeURIComponent(a), tok) : p === 'mon' && a ? viewMon(decodeURIComponent(a), tok) : p === 'mons' ? viewMons(tok) : p === 'binder' && a ? viewSetBinder(decodeURIComponent(a), tok) : p === 'set' && a ? viewSet(decodeURIComponent(a), tok) : p === 'sets' ? viewSets(tok) : p === 'settings' ? viewSettings(tok) : p === 'search' ? viewSearch(tok) : viewBinder(tok);
   restoreScroll(backTo, tok);
   return Promise.resolve(r).catch(e => {
     if (tok !== routeToken) return;
@@ -870,6 +900,7 @@ async function viewBinder(tok) {
   if (sums.length) { S.history = pushPoint(S.history || [], totalValue, 400); save(); }
   const wk = deltaSince(S.history, 7);
   const monIds = Object.keys(S.mons || {}).map(Number).sort((a, b) => (S.mons[b].t || 0) - (S.mons[a].t || 0));
+  const colls = collList(), collVal = colls.reduce((a, c) => a + collValue(c), 0);
   const fx = await getFx();
   if (monIds.length) await getDex();
   if (tok !== routeToken) return;
@@ -887,6 +918,7 @@ async function viewBinder(tok) {
       ${sparkSVG((S.history || []).slice(-60))}
       ${(() => { const ps = paidSummary(); if (!ps) return ''; const c = Math.abs(ps.pl) < 0.005 ? 'flat' : ps.pl > 0 ? 'up' : 'down'; return `<div class="plrow"><span>Paid ${aud(ps.paid)} for ${ps.n} ${ps.n === 1 ? 'card' : 'cards'}</span><span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(ps.pl))} (${Math.abs(ps.pct).toFixed(1)}%)</span></div>`; })()}
       ${dueSets().some(id => !valTried.has(id)) ? `<p class="small" id="valnote" style="margin:6px 0 0">Working out values for ${dueSets().length} ${dueSets().length === 1 ? 'set' : 'sets'}…</p>` : ''}
+      ${collVal >= 0.01 ? `<p class="small cvnote">Plus <b class="num">${aud(collVal)}</b> in your custom collections, kept apart from your sets</p>` : ''}
       <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
     </section>
     ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
@@ -896,7 +928,8 @@ async function viewBinder(tok) {
     ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
       ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
     ${monIds.length ? `<div class="sec" style="margin-top:28px"><h2>Your Pokémon</h2><a href="#/mons">All Pokémon</a></div>${monIds.map(n => monRow(n, monSums()[n])).join('')}` : ''}
-    <div id="extras" style="margin-top:${sums.length || monIds.length ? 0 : top.length ? 40 : 0}px"></div>
+    ${colls.length ? `<div class="sec" style="margin-top:28px"><h2>Your collections</h2><a href="#/colls">All collections</a></div>${colls.map(collRow).join('')}` : ''}
+    <div id="extras" style="margin-top:${sums.length || monIds.length || colls.length ? 0 : top.length ? 40 : 0}px"></div>
     <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(niceDate(fx.date))}). A guide, not local sale prices.</p>`;
   fillHomeExtras(fx, tok);
   if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
@@ -970,6 +1003,144 @@ async function viewSets(tok) {
   render('');
   box.addEventListener('toggle', e => { if (!$('#q').value.trim() && e.target.dataset.s) seriesOpen.set(e.target.dataset.s, e.target.open); }, true);
   $('#q').addEventListener('input', e => render(e.target.value));
+}
+
+/* ---------- custom collections ---------- */
+function collRow(c) {
+  const n = collCount(c), v = collValue(c);
+  const img = Object.values(c.cards || {}).sort((a, b) => (b.at || 0) - (a.at || 0)).find(e => e.img)?.img;
+  return `<a class="setrow collrow" href="#/coll/${esc(c.id)}"><span class="mthumb">${artImg(img, 'low')}</span>
+    <div class="tx"><h3>${esc(c.name)}</h3><p class="num">${n} ${n === 1 ? 'card' : 'cards'}</p></div>${v >= 0.01 ? `<span class="val num">${aud(v)}</span>` : ''}</a>`;
+}
+// while you're filling a collection, a bar above the tabs says which one, from any screen
+function drawAddBar(here) {
+  let bar = $('#addbar');
+  const col = collUI.adding && S.colls[collUI.adding];
+  if (!col) { collUI.adding = null; bar?.remove(); document.body.classList.remove('adding'); return; }
+  if (!bar) { bar = Object.assign(document.createElement('div'), { id: 'addbar', className: 'addbar' }); bar.setAttribute('role', 'status'); document.body.append(bar); bar.onclick = e => { if (!e.target.closest('[data-adddone]')) return; const id = collUI.adding; collUI.adding = null; drawAddBar(); location.hash = '#/coll/' + id; }; }
+  if (here === collUI.adding) { bar.hidden = true; document.body.classList.remove('adding'); return; }
+  bar.hidden = false; document.body.classList.add('adding');
+  bar.innerHTML = `<span>Adding to <b>${esc(col.name)}</b><span class="small">Open any card and tap Add a copy</span></span><button class="btn pri" data-adddone>Done</button>`;
+}
+async function viewColls(tok) {
+  const all = collList();
+  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('colls')}
+    <form class="newcoll" id="newcoll"><input class="field plain" name="name" maxlength="40" placeholder="Name it, e.g. Pink Pokémon" aria-label="Name a new collection" autocomplete="off" required><button class="btn pri">Create</button></form>
+    ${all.length ? `<div class="sec"><h2>Your collections</h2><span class="small">${all.length}</span></div>${all.map(collRow).join('')}`
+      : `<div class="hint"><div><b>Make a collection of your own</b><br>Group cards any way you like, such as Pink Pokémon or one artist's work. Copies you add are kept apart from their sets, so they never tick off a card or count toward a master set.</div></div>`}`;
+  $('#newcoll').onsubmit = e => { e.preventDefault(); const id = makeColl(new FormData(e.target).get('name')); if (id) location.hash = '#/coll/' + id; };
+}
+const COLL_SORTS = [['new', 'Recently added'], ['old', 'First added'], ['price', 'Price, high to low'], ['name', 'Card name, A to Z'], ['set', 'Set']];
+async function viewColl(id, tok) {
+  if (!S.colls[id]) {
+    view.innerHTML = `<div class="empty err"><b>That collection isn't here</b><span>It may have been deleted, or not synced to this phone yet.</span><a class="btn pri" href="#/colls">All collections</a></div>`; return;
+  }
+  const fx = await getFx();
+  if (tok !== routeToken) return;
+  const details = {};
+  const ids = () => Object.keys(S.colls[id]?.cards || {});
+  await Promise.all(ids().map(async cid => { const hit = mem.get('card:' + cid) || await idb.get('card:' + cid); if (hit) { details[cid] = hit.v; if (!mem.has('card:' + cid)) mem.set('card:' + cid, hit); } }));
+  if (tok !== routeToken) return;
+  const stale = ids().filter(cid => { const h = mem.get('card:' + cid); return !details[cid] || !h || Date.now() - h.t > TTL.card; });
+  let q = '';
+  const col0 = S.colls[id], hero = Object.values(col0.cards || {}).sort((a, b) => (b.at || 0) - (a.at || 0)).find(e => e.img)?.img;
+  view.innerHTML = `
+    <header class="shero">
+      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
+      <a class="back" href="#/colls" aria-label="Back to collections">‹</a>
+      <button class="binderbtn" id="copts" aria-label="Collection options">Options</button>
+      <p class="sub num" id="csub"></p>
+      <h1 class="title" id="ctitle">${esc(col0.name)}</h1>
+    </header>
+    <div class="collbar"><button class="btn pri" id="addcards">+ Add cards</button><span class="small">Kept apart from your sets</span></div>
+    <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
+    <div class="tools" id="tools">
+      <div class="toolrow">
+        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card or set" autocomplete="off" aria-label="Find a card by name, number or set"></div>
+        <button class="iconbtn" id="layout"></button>
+        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards">${COLL_SORTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+      </div>
+    </div>
+    <div class="grid v${setUI.view}" id="grid"></div>`;
+  const draw = () => {
+    const col = S.colls[id]; if (!col) { location.hash = '#/colls'; return; }
+    $('#ctitle').textContent = col.name;
+    let value = 0, count = 0;
+    let rows = Object.entries(col.cards || {}).map(([cid, e]) => {
+      const d = details[cid], vrows = Object.entries(e.v || {}).filter(([, n]) => n > 0).map(([k, n]) => {
+        const pr = priceFor(cid, k, d, fx); if (pr && pr.src !== 'manual') recordPrice(cid + '|' + k, pr.aud);
+        if (pr) value += pr.aud * n; count += n;
+        return { key: k, label: VLABEL[k] || S.names[k] || (d && variantsFor(cid, d, cardSetId(d)).find(x => x.key === k)?.label) || k.replace(/^[cd]:/, '').replace(/-/g, ' '), q: n, pr };
+      });
+      const worth = vrows.reduce((a, v) => a + (v.pr ? v.pr.aud * v.q : 0), 0);
+      return { id: cid, e, d, vrows, worth, name: d?.name || e.name || cid, img: d?.image || e.img || '', set: d?.set?.name || e.set || '', no: d?.localId || e.no || '' };
+    });
+    $('#csub').textContent = `${count} ${count === 1 ? 'card' : 'cards'}${value ? ' · ' + aud(value) : ''}`;
+    $('#grid').className = 'grid v' + setUI.view;
+    { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
+      lb.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${VIEW_ICONS[setUI.view]}</svg>`;
+      lb.dataset.view = next; lb.setAttribute('aria-label', `Layout: ${VIEW_NAMES[setUI.view]}. Tap for ${VIEW_NAMES[next]}`); lb.title = lb.getAttribute('aria-label'); }
+    const nq = normName(q), qn = normNum(q);
+    if (nq) rows = rows.filter(r => normName(r.name).includes(nq) || normName(r.set).includes(nq) || (qn && normNum(r.no) === qn));
+    const by = { new: (a, b) => (b.e.at || 0) - (a.e.at || 0), old: (a, b) => (a.e.at || 0) - (b.e.at || 0), price: (a, b) => b.worth - a.worth, name: (a, b) => a.name.localeCompare(b.name), set: (a, b) => a.set.localeCompare(b.set) || (parseInt(a.no, 10) || 0) - (parseInt(b.no, 10) || 0) };
+    rows.sort(by[collUI.sort] || by.new);
+    $('#tools').hidden = !Object.keys(col.cards || {}).length;
+    $('#grid').innerHTML = !Object.keys(col.cards || {}).length
+      ? `<div class="empty" style="grid-column:1/-1"><b>Nothing in here yet</b><br>Tap <b>+ Add cards</b>, find a card in Search, Sets or a Pokémon page, then tap <b>Add a copy</b>.</div>`
+      : rows.length ? rows.map(r => `<div class="tile some">
+        <button class="art" data-id="${esc(r.id)}" aria-label="${esc(r.name)} number ${esc(r.no)}, open details">${r.img ? artImg(r.img) : ''}<span class="noimg">${esc(r.name)}</span><span class="no">#${esc(r.no)}</span></button>
+        <div class="meta"><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><span class="pr">${r.worth ? aud(r.worth) : ''}</span><span class="ln">#${esc(r.no)}</span></div>
+        <div class="sn" title="${esc(r.set)} #${esc(r.no)}">${esc(r.set)}${r.set ? ' · ' : ''}#${esc(r.no)}</div>
+        <div class="pips">${r.vrows.map(v => `<button class="pip on" data-id="${esc(r.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(r.name)}" aria-pressed="true" aria-label="${esc(v.label)}, ${v.q} in this collection. Tap to take out">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
+      </div>`).join('') : `<div class="empty" style="grid-column:1/-1">No cards match “${esc(q)}”.</div>`;
+  };
+  draw();
+  $('#sort').value = collUI.sort;
+  $('#sort').addEventListener('change', e => { collUI.sort = e.target.value; draw(); });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { q = e.target.value.trim(); draw(); }, 150); });
+  view.addEventListener('click', e => {
+    if (tok !== routeToken) return;
+    if (e.target.closest('#addcards')) { collUI.adding = id; collUI.last = id; location.hash = '#/search'; return; }
+    if (e.target.closest('#copts')) { collOptions(id); return; }
+    const vb = e.target.closest('[data-view]');
+    if (vb && vb.dataset.view !== setUI.view) { setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {} draw(); toast(VIEW_NAMES[setUI.view], null, undefined, 1200); }
+  });
+  $('#grid').addEventListener('click', e => {
+    const pip = e.target.closest('.pip');
+    if (pip) {
+      const { id: cid, v, l, n } = pip.dataset, before = collQty(id, cid, v), meta = S.colls[id]?.cards?.[cid];
+      const keep = meta ? { name: meta.name, img: meta.img, set: meta.set, no: meta.no, at: meta.at } : null;
+      setCollQty(id, cid, v, 0); if (navigator.vibrate) navigator.vibrate(8); draw();
+      toast(`Took ${n} · ${l} out`, () => { setCollQty(id, cid, v, before, keep); if (keep?.at && S.colls[id]?.cards?.[cid]) S.colls[id].cards[cid].at = keep.at; save(); draw(); });
+      return;
+    }
+    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, null, details, fx, draw);
+  });
+  if (stale.length) {
+    let last = 0;
+    await pool(stale, CARD_POOL, async cid => { const d = await getCard(cid).catch(() => null); if (d) details[cid] = d; }, (done, total) => {
+      if (tok !== routeToken) return;
+      $('#progtxt').textContent = `Loading prices ${done} of ${total}`;
+      $('#progbar').style.width = pct(done, total) + '%';
+      if (Date.now() - last > 800 || done === total) { last = Date.now(); draw(); }
+    });
+    if (tok === routeToken) { $('#prog').hidden = true; draw(); }
+  }
+}
+function collOptions(id) {
+  const col = S.colls[id]; if (!col) return;
+  const n = collCount(col);
+  openSheet(`<h2 id="sheet-title" class="title" style="font-size:22px;margin:8px 0 14px">Collection options</h2>
+    <div class="panel"><h2>Rename</h2><form class="form" id="rename"><label>Name<input type="text" name="name" maxlength="40" required value="${esc(col.name)}"></label><button class="btn pri">Save name</button></form></div>
+    <div class="panel"><h2>Delete this collection</h2><p class="small">Takes out ${n === 1 ? 'the 1 card' : `all ${n} cards`} in ${esc(col.name)}. Your sets aren't touched.</p><button class="btn danger" id="delcoll">Delete ${esc(col.name)}</button></div>`, () => route());
+  let sure = false, t;
+  sheetBody.onsubmit = e => { e.preventDefault(); const name = String(new FormData(e.target).get('name') || '').trim().slice(0, 40); if (!name || !S.colls[id]) return; S.colls[id].name = name; save(); closeSheet(); toast('Renamed'); };
+  sheetBody.onclick = e => {
+    const b = e.target.closest('#delcoll'); if (!b) return;
+    if (!sure) { sure = true; b.textContent = 'Tap again to delete'; clearTimeout(t); t = setTimeout(() => { sure = false; b.textContent = `Delete ${col.name}`; }, 4000); return; }
+    const prev = S.colls[id]; delete S.colls[id]; if (collUI.adding === id) collUI.adding = null; save(); onSheetClose = null; closeSheetThen(() => { location.hash = '#/colls'; });
+    toast(`Deleted ${prev.name}`, () => { S.colls[id] = prev; save(); location.hash = '#/coll/' + id; }, 'Undo', 8000);
+  };
 }
 
 /* ---------- set view ---------- */
@@ -1168,6 +1339,12 @@ function closeSheet() {
   if (history.state?.sheet) history.back(); // closed with ×, a tap outside or Escape: drop the sheet's history entry
   const f = onSheetClose; onSheetClose = null; f && f(); if (redrawLater) setTimeout(redrawInPlace, 0);
 }
+// close the sheet, then run fn once its history entry is gone (so a new page doesn't get stepped back over)
+function closeSheetThen(fn) {
+  const had = !!history.state?.sheet;
+  if (had) addEventListener('popstate', () => setTimeout(fn, 0), { once: true });
+  closeSheet(); if (!had) fn();
+}
 addEventListener('popstate', e => {
   if (!sheet.hidden && !e.state?.sheet) closeSheet(); // back pressed while a sheet is open
   else if (e.state?.sheet && sheet.hidden) history.back(); // landed on a closed sheet's old entry: step past it
@@ -1192,16 +1369,30 @@ async function openCard(cardId, set, details, fx, redraw) {
     const main = top(priced.filter(x => qty(cardId, x.v.key))) || top(priced); // the grid shows the highest priced version, so open the chart on that one
     const hist = main ? S.ph[cardId + '|' + main.v.key] : null;
     const cm = d?.pricing?.cardmarket;
+    // custom collections: copies kept apart from the set. When you're filling one, it sits right under the set copies.
+    const collBlock = () => {
+      const all = collList(), adding = collUI.adding && S.colls[collUI.adding] ? collUI.adding : null;
+      const pick = adding || (collUI.last && S.colls[collUI.last] ? collUI.last : all[0]?.id || '');
+      const mine = all.flatMap(c => Object.entries(c.cards?.[cardId]?.v || {}).filter(([, q]) => q > 0).map(([v, q]) => ({ c, v, q })));
+      const vlabel = k => { const x = priced.find(p => p.v.key === k); return x ? x.v : { key: k, label: VLABEL[k] || S.names[k] || k }; };
+      const vprice = k => priced.find(p => p.v.key === k)?.pr;
+      return `<section class="colls ${adding ? 'adding' : ''}" id="colls">
+        <div class="sec"><h2>${adding ? 'Add to ' + esc(S.colls[adding].name) : 'Custom collections'}</h2>${adding ? '<button data-colldone>Done adding</button>' : all.length ? '<a href="#/colls">All</a>' : ''}</div>
+        ${mine.map(({ c, v, q }) => { const vv = vlabel(v), pr = vprice(v); return `<div class="cr">
+          <a class="crn" href="#/coll/${esc(c.id)}"><b>${esc(c.name)}</b><span class="small">${esc(vShort(vv))} ${esc(vv.label)}${pr ? ' · ' + aud(pr.aud) : ''}</span></a>
+          <div class="step"><button data-cstep="-1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One less in ${esc(c.name)}">−</button><output>${q}</output><button data-cstep="1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One more in ${esc(c.name)}">+</button></div></div>`; }).join('')}
+        <form class="form addc" id="addc">
+          <div class="addrow">${adding ? `<input type="hidden" name="c" value="${esc(adding)}">` : all.length ? `<label>Collection<select name="c">${all.map(c => `<option value="${esc(c.id)}" ${c.id === pick ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New collection…</option></select></label>` : '<input type="hidden" name="c" value="+">'}
+          ${priced.length > 1 ? `<label>Version<select name="v">${priced.map(x => `<option value="${esc(x.v.key)}">${esc(vShort(x.v))} ${esc(x.v.label)}</option>`).join('')}</select></label>` : `<input type="hidden" name="v" value="${esc(priced[0]?.v.key || 'normal')}">`}</div>
+          <label class="newc" ${all.length || adding ? 'hidden' : ''}>${all.length ? 'Name the new collection' : 'Start a collection'}<input type="text" name="name" maxlength="40" placeholder="e.g. Pink Pokémon"></label>
+          <button class="btn ${adding ? 'pri' : ''}">${adding ? 'Add a copy' : 'Add a copy to a collection'}</button>
+        </form>
+        <p class="small">Copies in a custom collection are kept apart from the set. They don't tick off this card or count toward its master set.</p>
+      </section>`;
+    };
     sheetBody.innerHTML = `<div class="cs">
       <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
-      <div class="cs-title"><h2 id="sheet-title">${esc(brief.name)}</h2><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ Wanted' : '♡ Want'}</button></div>
-      <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
-      ${d?.dexId?.length ? `<div class="monlinks">${d.dexId.filter(n => location.hash !== '#/mon/' + n).map(n => `<a href="#/mon/${n}">Every ${esc(dexName(n))} card<span aria-hidden="true">›</span></a>`).join('')}</div>` : ''}
-      ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
-        <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
-        <div class="wr"><label>Alert under<span class="pfx"><input type="number" inputmode="decimal" step="0.01" min="0" data-wt value="${esc(w.target ?? '')}" placeholder="AUD"></span></label>
-        ${priced.length > 1 ? `<label>Version<select data-wv>${priced.map(x => `<option value="${esc(x.v.key)}" ${x.v.key === w.v ? 'selected' : ''}>${esc(vShort(x.v))}</option>`).join('')}</select></label>` : ''}</div></div>`; })() : ''}
-      ${main ? `<div class="pchart" id="pchart"></div>` : ''}
+      <div class="vrows">
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
         <div class="vr ${q ? 'on' : ''}">
           <div class="vname"><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit === 'USD' ? 'US$' : pr.unit === 'EUR' ? '€' : pr.unit + ' '}${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
@@ -1215,7 +1406,18 @@ async function openCard(cardId, set, details, fx, redraw) {
             <label>My own price<input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD"></label></div><div class="ovrow">
             ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this version</button>` : ''}</div></details>
         </div>`; }).join('')}
-      <form class="form" id="addv" style="margin-top:18px"><label>Add another version of this card<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form>
+      <details class="addv"><summary>+ Add another version</summary><form class="form" id="addv"><label>Name it<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form></details>
+      </div>
+      ${collUI.adding && S.colls[collUI.adding] ? collBlock() : ''}
+      <div class="cs-title"><h2 id="sheet-title">${esc(brief.name)}</h2><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ Wanted' : '♡ Want'}</button></div>
+      <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
+      ${d?.dexId?.length ? `<div class="monlinks">${d.dexId.filter(n => location.hash !== '#/mon/' + n).map(n => `<a href="#/mon/${n}">Every ${esc(dexName(n))} card<span aria-hidden="true">›</span></a>`).join('')}</div>` : ''}
+      ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
+        <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
+        <div class="wr"><label>Alert under<span class="pfx"><input type="number" inputmode="decimal" step="0.01" min="0" data-wt value="${esc(w.target ?? '')}" placeholder="AUD"></span></label>
+        ${priced.length > 1 ? `<label>Version<select data-wv>${priced.map(x => `<option value="${esc(x.v.key)}" ${x.v.key === w.v ? 'selected' : ''}>${esc(vShort(x.v))}</option>`).join('')}</select></label>` : ''}</div></div>`; })() : ''}
+      ${main ? `<div class="pchart" id="pchart"></div>` : ''}
+      ${collUI.adding && S.colls[collUI.adding] ? '' : collBlock()}
       <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(niceDate(d.pricing.tcgplayer.updated)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
     </div>`;
     save();
@@ -1248,13 +1450,18 @@ async function openCard(cardId, set, details, fx, redraw) {
       else { const vs = variantsFor(cardId, d, setId), miss = vs.find(v => !qty(cardId, v.key)) || vs[0]; S.want[cardId] = { v: (pc.v && vs.some(v => v.key === pc.v)) ? pc.v : miss?.key || 'normal', target: null, at: today(), name: brief.name, image: brief.image || d?.image || '' }; toast('Added to your want list'); }
       save(); keepScroll(); return;
     }
+    const cs = e.target.closest('[data-cstep]');
+    if (cs) { const { c, v } = cs.dataset, n = collQty(c, cardId, v) + +cs.dataset.cstep; setCollQty(c, cardId, v, n, cmeta()); if (navigator.vibrate) navigator.vibrate(8); if (n <= 0) toast(`Removed from ${S.colls[c]?.name || 'the collection'}`, () => { setCollQty(c, cardId, v, 1, cmeta()); if (!sheet.hidden && openCard.current === cardId) keepScroll(); }); keepScroll(); return; }
+    if (e.target.closest('[data-colldone]')) { const id = collUI.adding; collUI.adding = null; drawAddBar(); onSheetClose = null; closeSheetThen(() => { if (id && S.colls[id]) location.hash = '#/coll/' + id; else route(); }); return; }
     const del = e.target.closest('[data-delv]');
     if (del) { S.cardCustom[cardId] = (S.cardCustom[cardId] || []).filter(c => c.key !== del.dataset.delv); setQty(cardId, del.dataset.delv, 0); save(); render(); }
   };
   const keepScroll = () => { const pnl = sheet.querySelector('.sheet-panel'), st = pnl.scrollTop, open = [...sheetBody.querySelectorAll('details')].map(x => x.open); render(); [...sheetBody.querySelectorAll('details')].forEach((x, i) => x.open = !!open[i]); pnl.scrollTop = st; };
   const num = v => { v = String(v).trim(); return v === '' || isNaN(+v) ? null : +(+v).toFixed(2); };
+  const cmeta = () => ({ name: brief.name || d?.name, img: brief.image || d?.image || '', set: d?.set?.name || set?.name || '', no: brief.localId || d?.localId || '' });
   sheetBody.onchange = e => {
     const t = e.target, k = t.dataset.ov;
+    if (t.name === 'c' && t.closest('#addc')) { const nc = t.closest('#addc').querySelector('.newc'); nc.hidden = t.value !== '+'; if (!nc.hidden) nc.querySelector('input').focus(); return; }
     if (k) { const val = num(t.value); if (val == null) delete S.priceOverride[k]; else S.priceOverride[k] = val; save(); keepScroll(); }
     if (t.dataset.paid) { const pd = S.paid[t.dataset.paid] ||= {}; pd.paid = num(t.value); if (pd.paid == null && (!pd.grade || pd.grade === 'Raw')) delete S.paid[t.dataset.paid]; save(); keepScroll(); }
     if (t.dataset.grade) { const pd = S.paid[t.dataset.grade] ||= {}; pd.grade = t.value; if (pd.paid == null && pd.grade === 'Raw') delete S.paid[t.dataset.grade]; save(); keepScroll(); }
@@ -1262,7 +1469,17 @@ async function openCard(cardId, set, details, fx, redraw) {
     if (t.hasAttribute('data-wv') && S.want[cardId]) { S.want[cardId].v = t.value; save(); keepScroll(); }
   };
   sheetBody.onsubmit = e => {
-    e.preventDefault(); const label = new FormData(e.target).get('label').trim(); if (!label) return;
+    e.preventDefault();
+    if (e.target.id === 'addc') {
+      const fd = new FormData(e.target); let cid = fd.get('c'); const v = fd.get('v') || 'normal';
+      if (cid === '+') { const name = String(fd.get('name') || '').trim(); if (!name) { e.target.querySelector('.newc').hidden = false; e.target.querySelector('[name=name]').focus(); toast('Give the collection a name'); return; } cid = makeColl(name); }
+      if (!S.colls[cid]) return;
+      collUI.last = cid; setCollQty(cid, cardId, v, collQty(cid, cardId, v) + 1, cmeta());
+      if (navigator.vibrate) navigator.vibrate(8);
+      toast(`Added to ${S.colls[cid].name}`, () => { setCollQty(cid, cardId, v, collQty(cid, cardId, v) - 1); if (!sheet.hidden && openCard.current === cardId) keepScroll(); });
+      keepScroll(); return;
+    }
+    const label = new FormData(e.target).get('label').trim(); if (!label) return;
     const key = 'c:' + slug(label); S.names[key] = label;
     (S.cardCustom[cardId] ||= []).some(c => c.key === key) || S.cardCustom[cardId].push({ key, label });
     save(); render();
@@ -1694,10 +1911,10 @@ const cloud = (() => {
 
   // only the parts that matter decide whether two copies differ; caches and history don't
   const canon = v => Array.isArray(v) ? '[' + v.map(canon).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join(',') + '}' : JSON.stringify(v ?? null);
-  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {}, w: d.want || {}, pd: d.paid || {}, sh: d.myShares || [], ...(Object.keys(d.mons || {}).length ? { mo: d.mons } : {}) }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
+  const hash = d => { const s = canon({ c: d.cards || {}, cc: d.cardCustom || {}, r: d.setRules || {}, p: d.priceOverride || {}, n: d.names || {}, q: d.pending || [], st: d.settings || {}, w: d.want || {}, pd: d.paid || {}, sh: d.myShares || [], ...(Object.keys(d.mons || {}).length ? { mo: d.mons } : {}), ...(Object.keys(d.colls || {}).length ? { co: d.colls } : {}) }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + ':' + s.length; };
   // price history stays on the device: the cloud has its own, and sending it made every sync bigger
   const snapshot = () => { const { summaries, ph, ...rest } = S; return rest; };
-  const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length;
+  const isEmpty = d => !Object.keys(d.cards || {}).length && !(d.pending || []).length && !Object.keys(d.colls || {}).length;
 
   function takeRedirect() {
     const h = location.hash;
@@ -1739,7 +1956,7 @@ const cloud = (() => {
   // The last cloud copy this phone saw. Lets two people (or two phones) edit at once: each side's changes
   // are worked out against it and merged, instead of one copy overwriting the other.
   const BK = 'mb.syncbase.v1';
-  const PARTS = ['cards', 'cardCustom', 'setRules', 'priceOverride', 'names', 'pending', 'settings', 'want', 'paid', 'myShares', 'mons'];
+  const PARTS = ['cards', 'cardCustom', 'setRules', 'priceOverride', 'names', 'pending', 'settings', 'want', 'paid', 'myShares', 'mons', 'colls'];
   const parts = d => Object.fromEntries(PARTS.map(k => [k, d?.[k]]));
   const getBase = () => read(BK);
   function setBase(data) { write(BK, data ? parts(data) : null); }
@@ -1826,6 +2043,12 @@ const cloud = (() => {
     out.want = { ...(b.want || {}), ...(a.want || {}) };
     out.paid = { ...(b.paid || {}), ...(a.paid || {}) };
     out.mons = { ...(b.mons || {}), ...(a.mons || {}) };
+    // custom collections: every collection from both, and within one every card, at the higher quantity
+    out.colls = {};
+    for (const src of [b.colls || {}, a.colls || {}]) for (const [id, col] of Object.entries(src)) {
+      const o = out.colls[id] ||= { ...col, cards: {} }; o.name = col.name || o.name;
+      for (const [cid, e] of Object.entries(col.cards || {})) { const x = o.cards[cid] ||= { ...e, v: {} }; for (const [v, q] of Object.entries(e.v || {})) x.v[v] = Math.max(x.v[v] || 0, q); }
+    }
     out.myShares = [...(a.myShares || []), ...(b.myShares || []).filter(x => !(a.myShares || []).some(y => y.id === x.id))];
     const pk = u => [u.setName, u.num, u.name, u.vari].join('|'), seen = new Set();
     out.pending = [...(a.pending || []), ...(b.pending || [])].filter(u => !seen.has(pk(u)) && seen.add(pk(u)));
