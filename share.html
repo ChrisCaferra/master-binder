@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0c0c0e">
+<meta name="theme-color" content="#0d0f1a">
 <meta name="color-scheme" content="dark">
 <title>A Pokémon TCG binder · Master Binder</title>
 <meta name="description" content="Tap to see the cards, versions and values in this binder.">
@@ -20,45 +20,48 @@
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,600..800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,600..800&family=Instrument+Sans:wdth,wght@85..100,400..700&family=Spline+Sans+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--bg:#0c0c0e;--glass:#141417;--glass2:#1b1b1f;--edge:rgba(255,255,255,.08);--ink:#f3f2ee;--mute:#a2a1a7;--dim:#8a8990;--mono:"JetBrains Mono",ui-monospace,monospace;
-  --pink:#ff7ac8;--cyan:#7af0ff;--gold:#f5d36a;--foil:linear-gradient(105deg,var(--pink),var(--cyan) 52%,var(--gold));--display:"Archivo","Inter",system-ui,sans-serif}
+:root{color-scheme:dark;--bg:#0d0f1a;--glass:#151828;--glass2:#1c2033;--edge:rgba(196,206,255,.1);--stitch:rgba(196,206,255,.26);--ink:#f6f2e7;--ink2:#d0d2e0;--mute:#a6aac2;--dim:#9196b0;--on-ink:#121526;--star:#ffd54a;
+  --mono:"Spline Sans Mono",ui-monospace,monospace;--text:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--display:"Bricolage Grotesque","Instrument Sans",system-ui,sans-serif;
+  --gloss:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 48px);
+  --foil:linear-gradient(105deg,#ff8fd2 0%,#c7a4ff 27%,#88ebff 52%,#adf6c8 74%,#ffe07a 100%)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--text)}
 .wrap{max-width:920px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top,0px)) 20px 60px}
-.hero{position:relative;overflow:hidden;border-radius:20px;padding:24px 20px 20px;background:var(--glass);border:1px solid var(--edge)}
+.hero{position:relative;overflow:hidden;border-radius:20px;padding:24px 20px 20px;background:var(--glass) var(--gloss);border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
 
 .hero>*{position:relative}
 .kicker{display:inline-block;font:600 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
-h1{font:800 clamp(26px,7.5vw,40px)/1.06 var(--display);font-stretch:112%;letter-spacing:-.02em;margin:8px 0 4px}
+h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margin:8px 0 4px}
 .slogo{max-height:54px;max-width:180px;object-fit:contain;display:block;margin:6px 0 10px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}
 .sub{color:var(--mute);font-size:14px;margin:0}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;margin-top:18px}
 .stat{padding:12px 14px;border-radius:14px;background:var(--bg);border:1px solid var(--edge)}
 .stat span{display:block;font-size:12px;color:var(--mute);font-weight:600}
-.stat b{display:block;font:800 clamp(17px,5vw,22px)/1.2 var(--display);font-stretch:108%;letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
-.bar{height:5px;border-radius:5px;background:#25252a;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--foil);border-radius:5px}
+.stat b{display:block;font:800 clamp(17px,5vw,22px)/1.2 var(--display);letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
+.bar{height:5px;border-radius:5px;background:#262b42;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--foil);border-radius:5px}
 .tools{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:22px 0 14px;flex-wrap:wrap}
-.tools h2{font:700 13px var(--display);font-stretch:118%;letter-spacing:.06em;text-transform:uppercase;color:#cfcec9;margin:0}
-.seg{display:flex;padding:3px;border-radius:999px;background:var(--glass);border:1px solid var(--edge)}
-.seg button{all:unset;cursor:pointer;padding:8px 14px;border-radius:999px;font:600 13px "Inter";color:var(--mute)}
-.seg button[aria-pressed=true]{background:var(--ink);color:#111}
+.tools h2{font:700 12.5px var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--ink);margin:0;padding:7px 13px 6px;border-radius:9px;background:var(--glass2);border:1px solid var(--edge)}
+.seg{display:flex;padding:3px;border-radius:14px;background:var(--glass);border:1px solid var(--edge)}
+.seg button{all:unset;cursor:pointer;padding:8px 14px;border-radius:10px;font:600 13px var(--text);color:var(--mute)}
+.seg button:focus-visible,.foot a:focus-visible{outline:2px solid var(--star);outline-offset:2px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--on-ink)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}
 @media(max-width:560px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 8px}}
-.card .art{position:relative;aspect-ratio:63/88;border-radius:6px;overflow:hidden;background:#1a1b23;box-shadow:0 8px 20px rgba(0,0,0,.45)}
+.card .art{position:relative;aspect-ratio:63/88;border-radius:6px;overflow:hidden;background:#1c2033;box-shadow:0 6px 16px rgba(3,4,12,.38)}
 .card .art img{width:100%;height:100%;object-fit:cover;display:block}
-.card .no{position:absolute;bottom:4px;left:4px;font:600 10px var(--mono);background:rgba(12,12,14,.8);padding:2px 6px;border-radius:999px}
-.card .qty{position:absolute;top:4px;right:4px;font:600 10px var(--mono);background:var(--foil);color:#111;padding:2px 6px;border-radius:999px}
+.card .no{position:absolute;bottom:4px;left:4px;font:600 10px var(--mono);background:rgba(13,15,26,.84);padding:2px 6px;border-radius:4px}
+.card .qty{position:absolute;top:4px;right:4px;font:600 10px var(--mono);background:var(--foil);color:var(--on-ink);padding:2px 6px;border-radius:4px}
 .card.miss .art img{filter:saturate(.35) brightness(.5)}
-.card.miss .art::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);border-radius:6px}
+.card.miss .art::after{content:"";position:absolute;inset:0;border:1.5px dashed var(--stitch);border-radius:6px}
 
 .card .nm{margin-top:6px;font-weight:600;font-size:12.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .meta{display:flex;justify-content:space-between;gap:4px;font-size:12px;color:var(--mute);margin-top:1px}
-.card .meta b{color:#d9dae4;font-variant-numeric:tabular-nums}
+.card .meta b{color:var(--ink2);font-variant-numeric:tabular-nums}
 .chips{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px}
-.chip{font:600 10.5px var(--mono);padding:2px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.22);color:var(--mute)}
-.chip.on{border-color:transparent;background:var(--foil);color:#111}
+.chip{font:600 10.5px var(--mono);padding:2px 7px;border-radius:6px;border:1px solid rgba(196,206,255,.24);color:var(--mute)}
+.chip.on{border-color:transparent;background:var(--foil);color:var(--on-ink)}
 .target{font-size:11.5px;color:var(--mute);margin-top:3px}
 .foot{margin-top:36px;text-align:center;color:var(--dim);font-size:12.5px}
 .foot a{color:var(--ink);text-decoration:underline;text-underline-offset:3px;font-weight:600}
