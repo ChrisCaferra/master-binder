@@ -465,7 +465,7 @@ async function fillHomeExtras(fx, tok) {
     ${want.length ? `<div class="wantlist">${want.map(r => `<button class="wrow ${r.hit ? 'hit' : ''}" data-card="${esc(r.id)}"><span class="mthumb">${artImg(r.image, 'low')}</span>
         <span class="mname">${esc(r.name)}<span class="small">${esc(r.set)}${r.set ? ' · ' : ''}${esc(keyShort(r.w.v))}</span></span>
         <span class="wprice"><b class="num">${r.pr ? aud(r.pr.aud) : '–'}</b><span class="small">${r.w.target != null ? (r.hit ? 'under ' : 'alert under ') + aud(r.w.target) : 'no alert set'}</span></span></button>`).join('')}</div>`
-      : `<div class="wempty">Tap <b>♡ Want</b> on any card to track it here. Set a price and the app flags it when the market drops under it.</div>`}`;
+      : `<div class="wempty">Tap <b>♡ Add to want list</b> on any card to track it here. Set a price and the app flags it when the market drops under it.</div>`}`;
   box.onclick = e => {
     const c = e.target.closest('[data-card]'); if (c) { openCard(c.dataset.card, null, null, fx, () => route()); return; }
     if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' });
@@ -675,11 +675,11 @@ const cardSetId = c => c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(
 const isFollowed = n => !!S.mons?.[n];
 const monTabs = on => `<div class="segtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a><a href="#/colls" role="tab" aria-selected="${on === 'colls'}">Collections</a></div>`;
 function monRow(n, sum) {
-  const p = sum?.cards?.[1] ? pct(sum.cards[0], sum.cards[1]) : 0;
+  const c = sum?.cards, p = c?.[1] ? pct(c[0], c[1]) : null;
   return `<a class="setrow monrow" href="#/mon/${n}">
-    ${sum?.cards ? ring(p) : `<span class="dexno num">${dexNo(n)}</span>`}
-    <div class="tx"><h3>${esc(dexName(n))}</h3><p class="num">${sum?.cards ? `${sum.cards[0]} of ${sum.cards[1]} cards` : sum?.total ? `${sum.total} cards` : dexNo(n)}</p></div>
-    ${sum?.img ? `<span class="mthumb">${artImg(sum.img, 'low')}</span>` : ''}${sum?.value ? `<span class="val num">${aud(sum.value)}</span>` : ''}</a>`;
+    ${sum?.img ? `<span class="mthumb">${artImg(sum.img, 'low')}</span>` : `<span class="dexno num">${dexNo(n)}</span>`}
+    <div class="tx"><h3>${esc(dexName(n))}</h3><p class="num">${c ? `<span class="of">${c[0]}/${c[1]}</span> cards` : sum?.total ? `${sum.total} cards` : 'Open to see every card'}</p>${p != null ? `<div class="bar" aria-hidden="true"><i style="width:${p}%"></i></div>` : ''}</div>
+    ${sum?.value ? `<span class="val num">${aud(sum.value)}</span>` : '<span></span>'}</a>`;
 }
 async function viewMons(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('mons')}
@@ -709,7 +709,7 @@ const monUI = { filter: 'all', sort: 'old', q: '' };
 async function viewMon(n, tok) {
   n = parseInt(n, 10);
   if (!(n > 0)) { location.hash = '#/mons'; return; }
-  view.innerHTML = '<p class="loading">Finding every card…</p>';
+  view.innerHTML = skeleton('Finding every card');
   const [mon, idx, fx] = await Promise.all([getMon(n), setIndex(), getFx(), getDex()]);
   if (tok !== routeToken) return;
   const name = dexName(n);
@@ -729,21 +729,14 @@ async function viewMon(n, tok) {
       <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
       <a class="back" href="#/mons" aria-label="Back to Pokémon">‹</a>
       ${followBtn()}
-      <p class="sub num">${dexNo(n)} · ${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p>
       <h1 class="title">${esc(name)}</h1>
+      <p class="sub num">${dexNo(n)} · ${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p>
     </header>
     <div class="meters" id="meters"></div>
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
-    <div class="tools" id="tools">
-      <div class="toolrow">
-        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card or set" autocomplete="off" aria-label="Find a card by name, number or set"></div>
-        <button class="iconbtn" id="layout"></button>
-        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards"><option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Card name, A to Z</option></select></label>
-      </div>
-      <div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
-    </div>
+    ${toolsHTML({ place: 'Card, number or set', label: 'Find a card by name, number or set', sorts: '<option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Card name, A to Z</option>' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
-  if (!cards.length) { $('#tools').hidden = true; $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1">No cards for ${esc(name)} in the card database yet.</div>`; }
+  if (!cards.length) { $('#tools').hidden = $('.listbar').hidden = true; $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1">No cards for ${esc(name)} in the card database yet.</div>`; }
   let model;
   const order = (a, b) => a.c.o - b.c.o || (parseInt(a.c.localId, 10) || 0) - (parseInt(b.c.localId, 10) || 0) || String(a.c.localId).localeCompare(String(b.c.localId));
   const draw = () => {
@@ -761,6 +754,7 @@ async function viewMon(n, tok) {
     if (monUI.sort === 'new') rows.reverse();
     if (monUI.sort === 'price') rows.sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
     if (monUI.sort === 'name') rows.sort((a, b) => a.c.name.localeCompare(b.c.name));
+    $('#lcount').textContent = countLine(rows.length, model.rows.length);
     if (cards.length) $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(monUI.q)}”.` : EMPTY[monUI.filter]}</div>`;
     const top = model.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b.ownedBest ?? -1) - (a.ownedBest ?? -1))[0];
     if (isFollowed(n) || model.mOwned) saveMonSum(n, { cards: [model.baseOwned, model.baseTotal], vers: [model.mOwned, model.mTotal], value: model.value, total: cards.length, img: top?.c.image || hero || '', t: Date.now() });
@@ -907,30 +901,35 @@ async function viewBinder(tok) {
   const top = sums.flatMap(([, s]) => s.top || []).sort((a, b) => (b.aud ?? -1) - (a.aud ?? -1)).slice(0, 5);
   const order = [3, 1, 0, 2, 4]; // best card in the middle
   const fanPos = [[-0.5, 0, 0], [-0.86, -8, 1], [-0.14, 8, 1], [-1.18, -15, 2], [0.18, 15, 2]];
-  const fan = top.length ? `<div class="fan">${order.map(i => top[i] && (() => { const [x, rot, depth] = fanPos[i]; return `<a href="#/set/${encodeURIComponent(top[i].id.replace(/-[^-]+$/, ''))}" data-card="${esc(top[i].id)}" aria-label="${esc(top[i].name)}, open details" class="${i === 0 ? 'mid' : ''}" style="transform:translateX(${x * 100}%) rotate(${rot}deg) translateY(${depth * 14}px);z-index:${5 - depth}"><span class="art foil ${i === 0 ? 'live' : ''}">${artImg(top[i].image, 'high', top[i].name)}</span><span class="cap"><b>${esc(top[i].name)}</b>${top[i].aud != null ? aud(top[i].aud) : ''}</span></a>`; })()).filter(Boolean).join('')}</div>`
-    : `<div class="fan"><div class="fanempty"><div><b>Your best cards land here.</b><br><span class="small">Tick cards in a set or import from Collectr.</span><br><br><a class="btn pri" href="#/sets">Browse sets</a> <a class="btn" href="#/settings">Import</a></div></div></div>`;
+  const fan = top.length ? `<div class="fan">${order.map(i => top[i] && (() => { const [x, rot, depth] = fanPos[i]; return `<a href="#/set/${encodeURIComponent(top[i].id.replace(/-[^-]+$/, ''))}" data-card="${esc(top[i].id)}" aria-label="${esc(top[i].name)}, open details" class="${i === 0 ? 'mid' : ''}" style="transform:translateX(${x * 100}%) rotate(${rot}deg) translateY(${depth * 14}px);z-index:${5 - depth}"><span class="art foil ${i === 0 ? 'live' : ''}">${artImg(top[i].image, 'high', top[i].name)}</span><span class="cap"><b>${esc(top[i].name)}</b>${top[i].aud != null ? aud(top[i].aud) : ''}</span></a>`; })()).filter(Boolean).join('')}</div>` : '';
+  const nothing = !sums.length && !monIds.length && !colls.length;
+  const due = dueSets().some(id => !valTried.has(id));
+  // home leads with what you're collecting; value sits in one compact panel above it, the showcase and prices after
   view.innerHTML = `
     <div class="hdr"><h1 class="title">Binder</h1></div>
-    <section class="value">
-      <small>Collection value</small>
-      <span class="big num">${aud(totalValue)}</span>
-      ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Daily change shows from tomorrow' : 'Mark cards in a set to see your value'}</span>`}
-      ${sparkSVG((S.history || []).slice(-60))}
+    ${nothing ? `<div class="empty" style="margin-top:8px"><b>Your binder is empty</b><br>Open a set and tick off the cards you own, or bring your collection over from Collectr.
+        <div class="row" style="justify-content:center;margin-top:16px"><a class="btn pri" href="#/sets">Browse sets</a><a class="btn" href="#/settings">Import from Collectr</a></div>
+        <p class="small" style="margin:16px 0 0">Already using Master Binder on another phone? Sign in under <a href="#/settings">Settings</a> to bring your collection across.</p></div>` : `
+    <section class="value" aria-label="Collection value">
+      <div class="vtop"><div>
+        <small>Collection value</small>
+        <span class="big num">${aud(totalValue)}</span>
+        ${wk && Math.abs(wk.abs) >= 0.01 ? `<span class="delta ${wk.abs > 0 ? 'up' : 'down'}">${wk.abs > 0 ? '▲' : '▼'} ${aud(Math.abs(wk.abs))} (${Math.abs(wk.pct).toFixed(1)}%) since ${esc(new Date(wk.from + 'T00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }))}</span>` : `<span class="delta flat">${sums.length ? 'Daily change shows from tomorrow' : 'Tick cards in a set to see their value'}</span>`}
+      </div>${(S.history || []).length > 1 ? sparkSVG((S.history || []).slice(-60)) : '<span></span>'}</div>
       ${(() => { const ps = paidSummary(); if (!ps) return ''; const c = Math.abs(ps.pl) < 0.005 ? 'flat' : ps.pl > 0 ? 'up' : 'down'; return `<div class="plrow"><span>Paid ${aud(ps.paid)} for ${ps.n} ${ps.n === 1 ? 'card' : 'cards'}</span><span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(ps.pl))} (${Math.abs(ps.pct).toFixed(1)}%)</span></div>`; })()}
-      ${dueSets().some(id => !valTried.has(id)) ? `<p class="small" id="valnote" style="margin:6px 0 0">Working out values for ${dueSets().length} ${dueSets().length === 1 ? 'set' : 'sets'}…</p>` : ''}
+      ${due ? `<p class="small" id="valnote">Working out values for ${dueSets().length} ${dueSets().length === 1 ? 'set' : 'sets'}…</p>` : ''}
       ${collVal >= 0.01 ? `<p class="small cvnote">Plus <b class="num">${aud(collVal)}</b> in your custom collections, kept apart from your sets</p>` : ''}
-      <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master sets done</span></div>
-    </section>
-    ${top.length ? '<div class="sec" style="margin-bottom:0"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>' : ''}
-    ${fan}
-    <div id="alerts" class="${top.length ? 'afterfan' : ''}"></div>
-    ${S.pending.length ? `<p class="note" style="margin-top:44px">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
-    ${sums.length ? `<div class="sec" style="margin-top:${top.length ? 48 : 26}px"><h2>Your sets</h2><a href="#/sets">All sets</a></div>
-      ${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}` : ''}
-    ${monIds.length ? `<div class="sec" style="margin-top:28px"><h2>Your Pokémon</h2><a href="#/mons">All Pokémon</a></div>${monIds.map(n => monRow(n, monSums()[n])).join('')}` : ''}
-    ${colls.length ? `<div class="sec" style="margin-top:28px"><h2>Your collections</h2><a href="#/colls">All collections</a></div>${colls.map(collRow).join('')}` : ''}
-    <div id="extras" style="margin-top:${sums.length || monIds.length || colls.length ? 0 : top.length ? 40 : 0}px"></div>
-    <p class="small" style="margin-top:18px">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(niceDate(fx.date))}). A guide, not local sale prices.</p>`;
+      <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master ${done === 1 ? 'set' : 'sets'} done</span></div>
+    </section>`}
+    <div id="alerts"></div>
+    ${S.pending.length ? `<p class="note">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
+    ${sums.length ? `<div class="sec"><h2>Collecting</h2><a href="#/sets">All sets</a></div>
+      <div class="setgrid">${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}</div>` : ''}
+    ${monIds.length ? `<div class="sec"><h2>Pokémon</h2><a href="#/mons">All Pokémon</a></div><div class="setgrid">${monIds.map(n => monRow(n, monSums()[n])).join('')}</div>` : ''}
+    ${colls.length ? `<div class="sec"><h2>Your collections</h2><a href="#/colls">All collections</a></div><div class="setgrid">${colls.map(collRow).join('')}</div>` : ''}
+    ${top.length ? `<div class="sec"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>${fan}` : ''}
+    <div id="extras"></div>
+    ${nothing ? '' : `<p class="small homefoot">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(niceDate(fx.date))}). A guide, not local sale prices.</p>`}`;
   fillHomeExtras(fx, tok);
   if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
   view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
@@ -966,20 +965,21 @@ async function refreshSetValues(fx, onProg) {
   if (ok) save();
   return ok > 0;
 }
-function ring(p) {
-  const deg = Math.min(100, p) * 3.6;
-  return `<div class="ring ${p >= 100 ? 'done' : ''}" style="background:conic-gradient(from 0deg,#ff6ec7,#7afcff ${deg * .6}deg,#ffe66e ${deg}deg,#22232c ${deg}deg)"><span>${p >= 100 ? '★' : Math.floor(p) + '%'}</span></div>`;
-}
 function setRow(id, name, logo, sum, count) {
-  // a set priced in the background knows its base progress; master progress fills in once the set is opened
-  const b = sum?.base, m = sum?.master || (b ? null : undefined), has = !!(sum?.master || b);
-  const r = m || b, p = r && r[1] ? pct(r[0], r[1]) : 0;
+  // logo on the left so you know the set at a glance; progress as a bar. Master progress when it's known (the set has
+  // been opened once), otherwise the base set count from the background pricing
+  const b = sum?.base, m = sum?.master;
   const src = setLogoSrc(id, logo);
   const logoEl = `<div class="logo">${src ? `<img src="${esc(src)}" alt="" loading="lazy" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}${setBadge(name, src)}</div>`;
+  const of = r => `<span class="of">${r[0]}/${r[1]}</span>`;
+  let line, p = null;
+  if (m && m[1]) { p = pct(m[0], m[1]); line = m[0] >= m[1] ? '<span class="tick" aria-hidden="true">✓</span>Master set complete' : `Master ${of(m)}${b ? ` · Base ${of(b)}` : ''}`; }
+  else if (b && b[1]) { p = pct(b[0], b[1]); line = `Base set ${of(b)}`; }
+  else line = count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id);
   return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
-    ${has ? ring(p) : logoEl}
-    <div class="tx"><h3>${esc(name)}</h3><p class="num">${m ? `Master ${m[0]}/${m[1]} · Base ${b[0]}/${b[1]}` : has ? `Base ${b[0]}/${b[1]} · open for master` : count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id)}</p></div>
-    ${has && sum.value ? `<span class="val num">${aud(sum.value)}</span>` : has ? logoEl : ''}</a>`;
+    ${logoEl}
+    <div class="tx"><h3>${esc(name)}</h3><p class="num">${line}</p>${p != null ? `<div class="bar" aria-hidden="true"><i style="width:${p}%"></i></div>` : ''}</div>
+    ${sum?.value ? `<span class="val num">${aud(sum.value)}</span>` : '<span></span>'}</a>`;
 }
 
 /* ---------- all sets ---------- */
@@ -993,7 +993,10 @@ async function viewSets(tok) {
   const box = $('#serieslist');
   const render = q => {
     q = normName(q);
-    box.innerHTML = series.map((s, i) => {
+    // the sets you're collecting come first, so you don't have to dig through every series for them
+    const mine = q ? [] : Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-'))).sort((a, b) => b[1].t - a[1].t);
+    box.innerHTML = (mine.length ? `<details class="serie" data-s="mine" ${seriesOpen.has('mine') ? (seriesOpen.get('mine') ? 'open' : '') : 'open'}><summary><h2>Collecting</h2><span>${mine.length} ${mine.length === 1 ? 'set' : 'sets'}</span></summary>
+        <div class="setgrid">${mine.map(([id, sm]) => setRow(id, sm.name, sm.logo, sm)).join('')}</div></details>` : '') + series.map((s, i) => {
       const sets = [...(s.sets || [])].reverse().filter(x => !q || normName(x.name).includes(q) || x.id.toLowerCase().includes(q));
       if (!sets.length) return '';
       return `<details class="serie" data-s="${esc(s.id)}" ${q || (seriesOpen.has(s.id) ? seriesOpen.get(s.id) : i < 2) ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span>${sets.length} ${sets.length === 1 ? 'set' : 'sets'}</span></summary>
@@ -1049,18 +1052,12 @@ async function viewColl(id, tok) {
       <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
       <a class="back" href="#/colls" aria-label="Back to collections">‹</a>
       <button class="binderbtn" id="copts" aria-label="Collection options">Options</button>
-      <p class="sub num" id="csub"></p>
       <h1 class="title" id="ctitle">${esc(col0.name)}</h1>
+      <p class="sub num" id="csub"></p>
     </header>
     <div class="collbar"><button class="btn pri" id="addcards">+ Add cards</button><span class="small">Kept apart from your sets</span></div>
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
-    <div class="tools" id="tools">
-      <div class="toolrow">
-        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card or set" autocomplete="off" aria-label="Find a card by name, number or set"></div>
-        <button class="iconbtn" id="layout"></button>
-        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards">${COLL_SORTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
-      </div>
-    </div>
+    ${toolsHTML({ place: 'Card, number or set', label: 'Find a card by name, number or set', sorts: COLL_SORTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join(''), filters: false })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
   const draw = () => {
     const col = S.colls[id]; if (!col) { location.hash = '#/colls'; return; }
@@ -1084,13 +1081,14 @@ async function viewColl(id, tok) {
     if (nq) rows = rows.filter(r => normName(r.name).includes(nq) || normName(r.set).includes(nq) || (qn && normNum(r.no) === qn));
     const by = { new: (a, b) => (b.e.at || 0) - (a.e.at || 0), old: (a, b) => (a.e.at || 0) - (b.e.at || 0), price: (a, b) => b.worth - a.worth, name: (a, b) => a.name.localeCompare(b.name), set: (a, b) => a.set.localeCompare(b.set) || (parseInt(a.no, 10) || 0) - (parseInt(b.no, 10) || 0) };
     rows.sort(by[collUI.sort] || by.new);
-    $('#tools').hidden = !Object.keys(col.cards || {}).length;
+    $('#tools').hidden = $('.listbar').hidden = !Object.keys(col.cards || {}).length;
+    $('#lcount').textContent = countLine(rows.length, Object.keys(col.cards || {}).length);
     $('#grid').innerHTML = !Object.keys(col.cards || {}).length
       ? `<div class="empty" style="grid-column:1/-1"><b>Nothing in here yet</b><br>Tap <b>+ Add cards</b>, find a card in Search, Sets or a Pokémon page, then tap <b>Add a copy</b>.</div>`
       : rows.length ? rows.map(r => `<div class="tile some">
         <button class="art" data-id="${esc(r.id)}" aria-label="${esc(r.name)} number ${esc(r.no)}, open details">${r.img ? artImg(r.img) : ''}<span class="noimg">${esc(r.name)}</span><span class="no">#${esc(r.no)}</span></button>
-        <div class="meta"><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><span class="pr">${r.worth ? aud(r.worth) : ''}</span><span class="ln">#${esc(r.no)}</span></div>
-        <div class="sn" title="${esc(r.set)} #${esc(r.no)}">${esc(r.set)}${r.set ? ' · ' : ''}#${esc(r.no)}</div>
+        <div class="meta"><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><span class="ln">${esc(r.no)}</span><span class="pr">${r.worth ? aud(r.worth) : ''}</span></div>
+        ${r.set ? `<div class="sn" title="${esc(r.set)} #${esc(r.no)}">${esc(r.set)}</div>` : ''}
         <div class="pips">${r.vrows.map(v => `<button class="pip on" data-id="${esc(r.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(r.name)}" aria-pressed="true" aria-label="${esc(v.label)}, ${v.q} in this collection. Tap to take out">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
       </div>`).join('') : `<div class="empty" style="grid-column:1/-1">No cards match “${esc(q)}”.</div>`;
   };
@@ -1143,9 +1141,39 @@ function collOptions(id) {
   };
 }
 
+/* ---------- loading skeleton: the shape of a card page, so the screen doesn't jump when it arrives ---------- */
+const skeleton = label => `<div class="skel" role="status" aria-label="${esc(label)}"><div class="sk sk-t"></div><div class="sk sk-s"></div><div class="sk sk-m"></div><div class="sk sk-f"></div>
+  <div class="grid v${setUI.view}">${'<div><div class="sk sk-c"></div><div class="sk sk-l"></div><div class="sk sk-p"></div></div>'.repeat(9)}</div></div>`;
+
+/* ---------- shared card list toolbar ---------- */
+// filters and find stay pinned while you scroll; sort, layout and options sit in a quiet row above the cards
+const ICON_FIND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>';
+function toolsHTML({ place, label, sorts, filters = true, more = '' }) {
+  return `<div class="tools ${filters ? '' : 'finding'}" id="tools">
+      <div class="toolrow">
+        ${filters ? `<div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
+        <button class="iconbtn" id="findbtn" aria-expanded="false" aria-controls="find" aria-label="Find a card" title="Find a card">${ICON_FIND}</button>` : ''}
+        <div class="findrow"><input class="find" id="find" type="search" placeholder="${esc(place)}" autocomplete="off" enterkeyhint="search" aria-label="${esc(label)}"></div>
+      </div>
+    </div>
+    <div class="listbar"><span class="small" id="lcount" aria-live="polite"></span><div class="ctl">
+      <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards">${sorts}</select></label>
+      <button class="iconbtn" id="layout"></button>
+      ${more ? `<button class="iconbtn" id="more" aria-label="${esc(more)}" title="${esc(more)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>` : ''}
+    </div></div>`;
+}
+const countLine = (shown, total, word = 'card') => shown === total ? `${total} ${total === 1 ? word : word + 's'}` : `${shown} of ${total} ${total === 1 ? word : word + 's'}`;
+// the find button opens a search box under the filters on phones; closing it clears the search
+document.addEventListener('click', e => {
+  const b = e.target.closest('#findbtn'); if (!b) return;
+  const tools = $('#tools'), f = $('#find'), open = !tools.classList.contains('finding');
+  tools.classList.toggle('finding', open); b.setAttribute('aria-expanded', open);
+  if (open) f.focus(); else if (f.value) { f.value = ''; f.dispatchEvent(new Event('input')); }
+});
+
 /* ---------- set view ---------- */
 const VIEWS = ['2', '3', 'list'];
-const setUI = { filter: 'all', sort: 'num', q: '', view: (() => { try { const v = localStorage.getItem('mb-view'); return VIEWS.includes(v) ? v : '2'; } catch { return '2'; } })() };
+const setUI = { filter: 'all', sort: 'num', q: '', view: (() => { try { const v = localStorage.getItem('mb-view'); return VIEWS.includes(v) ? v : innerWidth < 700 ? '3' : '2'; } catch { return '3'; } })() };
 const VIEW_ICONS = {
   '2': '<rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/>',
   '3': '<rect x="2" y="5" width="5" height="14" rx="1.2"/><rect x="9.5" y="5" width="5" height="14" rx="1.2"/><rect x="17" y="5" width="5" height="14" rx="1.2"/>',
@@ -1174,7 +1202,7 @@ function vName(v) {
   return s.length > 10 ? s.slice(0, 9) + '…' : s || v.label;
 }
 async function viewSet(id, tok) {
-  view.innerHTML = '<p class="loading">Loading set…</p>';
+  view.innerHTML = skeleton('Loading set');
   const [set, fx] = await Promise.all([getSet(id), getFx()]);
   if (tok !== routeToken) return;
   const details = {};
@@ -1192,21 +1220,13 @@ async function viewSet(id, tok) {
       <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
       <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
       ${setLogoSrc(set.id, set.logo) ? `<img class="slogo" src="${esc(setLogoSrc(set.id, set.logo))}" alt="" ${LOCAL_LOGOS.has(set.id) ? '' : `data-png="${esc(set.logo)}.png"`} data-name="${esc(set.name)}" onerror="logoFail(this)">` : `<span class="slogo-alt" data-name="${esc(set.name)}" hidden></span>`}
-      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
       <h1 class="title">${esc(set.name)}</h1>
+      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
     </header>
     <div class="meters" id="meters"></div>
-    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>How it works</b><br>Each card shows its versions underneath: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap one to mark it owned, tap again to unmark. Tap the card itself for prices and more.<br><span class="small"><b>Base set</b> means one of every numbered card. <b>Master set</b> means every version, including reverse holos and secret rares.</span></div><button class="btn" id="hintok">Got it</button></div>`}
+    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>Tap a version to tick it off.</b> The buttons under each card are its versions: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap the card for prices and more.<span class="small"><b>Master set</b> counts every version, including reverse holos and secret rares. <b>Base set</b> is one of each numbered card.</span></div><button class="btn" id="hintok">Got it</button></div>`}
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
-    <div class="tools" id="tools">
-      <div class="toolrow">
-        <div class="findwrap"><input class="find" id="find" type="search" placeholder="Find a card" autocomplete="off" aria-label="Find a card in this set by name or number"></div>
-        <button class="iconbtn" id="layout"></button>
-        <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards"><option value="num">Sort by card number</option><option value="price">Sort by price, high to low</option><option value="name">Sort by name, A to Z</option></select></label>
-        <button class="iconbtn" id="more" aria-label="Set options" title="Set options"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
-      </div>
-      <div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
-    </div>
+    ${toolsHTML({ place: 'Name or number', label: 'Find a card in this set by name or number', sorts: '<option value="num">Sort by card number</option><option value="price">Sort by price, high to low</option><option value="name">Sort by name, A to Z</option>', more: 'Set options' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
 
   let model, wasDone = null;
@@ -1229,6 +1249,7 @@ async function viewSet(id, tok) {
     if (q) rows = rows.filter(r => normName(r.c.name).includes(q) || (qn && normNum(r.c.localId) === qn));
     if (setUI.sort === 'price') rows = [...rows].sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
     if (setUI.sort === 'name') rows = [...rows].sort((a, b) => a.c.name.localeCompare(b.c.name));
+    $('#lcount').textContent = countLine(rows.length, model.rows.length);
     $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(setUI.q)}”.` : EMPTY[setUI.filter]}</div>`;
     if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
   };
@@ -1285,12 +1306,16 @@ async function viewSet(id, tok) {
 const money = v => v >= 1000 ? '$' + Math.round(v).toLocaleString('en-AU') : aud(v);
 const shim = w => `<i class="shim" style="width:${w}" aria-hidden="true"></i>`;
 function metersHTML(model, loading, l1 = 'Base set', l2 = 'Master set') {
+  // master progress leads: it's what the app is for. The base set and the value sit beside it
   const bp = pct(model.baseOwned, model.baseTotal), mp = pct(model.mOwned, model.mTotal), pc = p => p >= 100 ? '100%' : Math.floor(p) + '%';
-  const vw = model.value + model.missingValue ? model.value / (model.value + model.missingValue) * 100 : 0;
+  const go = model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue);
   return `
-      <div class="m"><span class="lbl">${l1}</span><b>${pc(bp)}</b><span class="num">${model.baseOwned} / ${model.baseTotal}</span><div class="bar"><i style="width:${bp}%"></i></div></div>
-      <div class="m ${loading ? 'busy' : ''}" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">${l2}</span><b>${loading ? shim('52%') : pc(mp)}</b><span class="num">${loading ? shim('70%') : `${model.mOwned} / ${model.mTotal}`}</span><div class="bar"><i style="width:${loading ? 0 : mp}%"></i></div></div>
-      <div class="m ${loading ? 'busy' : ''}" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">You own</span><b class="num">${loading ? shim('64%') : money(model.value)}</b><span class="num">${loading ? shim('80%') : `${model.missingValue >= 100 ? '$' + Math.round(model.missingValue).toLocaleString('en-AU') : aud(model.missingValue)} to go`}</span><div class="bar"><i style="width:${loading ? 0 : vw}%"></i></div></div>`;
+      <div class="mx-top">
+        <div class="mx-main" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">${l2}</span><b>${loading ? shim('2.2em') : pc(mp)}</b><span class="of">${loading ? shim('5em') : `${model.mOwned}/${model.mTotal}`}</span></div>
+        <div class="mx-side" ${loading ? 'aria-busy="true"' : ''}><span class="lbl">You own</span><b class="num">${loading ? shim('4.5em') : money(model.value)}</b><span class="small num">${loading ? shim('5em') : `${go} to go`}</span></div>
+      </div>
+      <div class="bar" role="progressbar" aria-label="${esc(l2)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${loading ? 0 : Math.floor(mp)}"><i style="width:${loading ? 0 : mp}%"></i></div>
+      <div class="mx-foot"><span>${l1} <b>${model.baseOwned}/${model.baseTotal}</b>${bp >= 100 ? ' <span class="done">complete</span>' : ` · ${pc(bp)}`}</span>${loading ? '<span>Counting versions…</span>' : ''}</div>`;
 }
 // after a tick the grid is redrawn, so find the new button and play the small pop on it
 function popPip(cid, v, wasOwnedAny) {
@@ -1315,8 +1340,8 @@ function cardTile(r) {
   const badge = r.ownedAll ? '<span class="st done" title="Every version owned">✓ All</span>' : r.ownedAny ? `<span class="st" title="${have} of ${vrows.length} versions owned">${have}/${vrows.length}</span>` : '';
   return `<div class="tile ${cls}">
     <button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)} number ${esc(c.localId)}, open details">${c.image ? artImg(c.image) : ''}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span>${badge}</button>
-    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="pr" ${r.best != null && r.vrows.length > 1 ? 'title="Highest priced version"' : ''}>${r.best != null ? aud(r.best) : ''}</span><span class="ln">#${esc(c.localId)}${vrows.length ? ` · ${have}/${vrows.length} versions` : ''}</span></div>
-    ${c.setName ? `<div class="sn" title="${esc(c.setName)} #${esc(c.localId)}">${esc(c.setName)} · #${esc(c.localId)}</div>` : ''}
+    <div class="meta"><span class="nm" title="${esc(c.name)}">${esc(c.name)}</span><span class="ln">${esc(c.localId)}</span><span class="pr" ${r.best != null && r.vrows.length > 1 ? 'title="Highest priced version"' : ''}>${r.best != null ? aud(r.best) : ''}</span></div>
+    ${c.setName ? `<div class="sn" title="${esc(c.setName)} #${esc(c.localId)}">${esc(c.setName)}</div>` : ''}
     <div class="pips">${vrows.map(v => `<button class="pip ${v.q ? 'on' : ''} ${v.custom ? 'cus' : ''}" data-id="${esc(c.id)}" data-v="${esc(v.key)}" data-l="${esc(vShort(v))}" data-n="${esc(c.name)}" aria-pressed="${!!v.q}" aria-label="${esc(v.label)}: ${v.q ? 'owned, tap to remove' : 'not owned, tap to add'}">${esc(vShort(v))}${v.q > 1 ? '×' + v.q : ''}</button>`).join('')}</div>
   </div>`;
 }
@@ -1391,6 +1416,8 @@ async function openCard(cardId, set, details, fx, redraw) {
       </section>`;
     };
     sheetBody.innerHTML = `<div class="cs">
+      <div class="cs-head"><h2 id="sheet-title">${esc(brief.name)}</h2>
+      <p class="sub">${esc(d?.set?.name || set?.name || setId)} · <span class="num">${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}</span>${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p></div>
       <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
       <div class="vrows">
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
@@ -1409,8 +1436,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       <details class="addv"><summary>+ Add another version</summary><form class="form" id="addv"><label>Name it<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form></details>
       </div>
       ${collUI.adding && S.colls[collUI.adding] ? collBlock() : ''}
-      <div class="cs-title"><h2 id="sheet-title">${esc(brief.name)}</h2><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ Wanted' : '♡ Want'}</button></div>
-      <p class="sub">${esc(d?.set?.name || set?.name || setId)} · ${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p>
+      <div class="cs-acts"><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ On your want list' : '♡ Add to want list'}</button></div>
       ${d?.dexId?.length ? `<div class="monlinks">${d.dexId.filter(n => location.hash !== '#/mon/' + n).map(n => `<a href="#/mon/${n}">Every ${esc(dexName(n))} card<span aria-hidden="true">›</span></a>`).join('')}</div>` : ''}
       ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
         <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
@@ -1539,7 +1565,7 @@ async function viewSearch(tok) {
     const list = (res || []).map(c => ({ ...c, setId: cardSetId(c) }))
       .sort((a, b) => (setIx[b.setId]?.o ?? -1) - (setIx[a.setId]?.o ?? -1) || num(a.localId) - num(b.localId))
       .slice(0, 120).map(c => ({ ...c, setName: setIx[c.setId]?.name || c.setName }));
-    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn" title="${esc(c.setName || c.setId)} #${esc(c.localId)}">${esc(c.setName || c.setId)}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
+    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span><span class="ln">${esc(c.localId)}</span>${own ? '<span class="pr">Owned</span>' : ''}</div><div class="sn" title="${esc(c.setName || c.setId)} #${esc(c.localId)}">${esc(c.setName || c.setId)}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
   };
   $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
   let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
