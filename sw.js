@@ -1,6 +1,6 @@
 // Master Binder service worker: the app opens straight from its cache, even on a weak signal, and checks for a newer
 // version in the background. Card images are cached as you browse.
-const SHELL = 'mb-shell-v22', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
+const SHELL = 'mb-shell-v23', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
 const FILES = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'app.js', 'manifest.webmanifest', 'pokedex.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 // the files that make up a version of the app: these are swapped together, never one at a time
 const CORE = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'app.js', 'manifest.webmanifest', 'pokedex.json'];
