@@ -299,7 +299,7 @@ function sparkSVG(points, h = 44) {
   const vs = points.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1, n = points.length - 1;
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${(i / n * 300).toFixed(1)} ${(h - 4 - (p[1] - lo) / span * (h - 8)).toFixed(1)}`).join(' ');
   const id = 'g' + Math.random().toString(36).slice(2, 7);
-  return `<svg class="spark" viewBox="0 0 300 ${h}" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".6" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient></defs><path d="${d}" fill="none" stroke="url(#${id})" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 300 ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
 }
 /* ---------- price history chart (card sheet) ---------- */
 const RANGES = [['7D', 7], ['1M', 30], ['3M', 91], ['1Y', 365], ['All', 1e5]];
@@ -351,11 +351,10 @@ function drawPriceChart(box, cardId, priced, d, fx, pc) {
   for (let i = 1; i < xy.length; i++) { const [x0, y0] = xy[i - 1], [x1, y1] = xy[i], mx = (x0 + x1) / 2; path += ` C${mx.toFixed(1)} ${y0.toFixed(1)} ${mx.toFixed(1)} ${y1.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`; }
   const area = `${path} L${W} ${H} L0 ${H} Z`, base = Y(pts[0][1]);
   plot.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-label="Price chart from ${esc(fmtDay(pts[0][0]))} to ${esc(fmtDay(pts[pts.length - 1][0]))}, low ${aud(lo)}, high ${aud(hi)}" role="img">
-      <defs><linearGradient id="pcl" x1="0" x2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".55" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient>
-        <linearGradient id="pca" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#7afcff" stop-opacity=".22"/><stop offset="1" stop-color="#7afcff" stop-opacity="0"/></linearGradient></defs>
+      <defs><linearGradient id="pca" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
       <line x1="0" x2="${W}" y1="${base.toFixed(1)}" y2="${base.toFixed(1)}" class="pc-base"/>
       <path d="${area}" fill="url(#pca)"/>
-      <path d="${path}" fill="none" stroke="url(#pcl)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="${path}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="${xy[xy.length - 1][0].toFixed(1)}" cy="${xy[xy.length - 1][1].toFixed(1)}" r="4" class="pc-end"/>
       <g id="pc-cross" style="display:none"><line y1="0" y2="${H}" class="pc-xl"/><circle r="5" class="pc-dot"/></g>
     </svg><div class="pc-axis"><span>${esc(fmtDay(pts[0][0]))}</span><span>${esc(fmtDay(pts[pts.length - 1][0]))}</span></div>`;
@@ -549,7 +548,7 @@ function sharesPanelHTML() {
   const list = S.myShares || [];
   return `<h2>Share with friends</h2><p>Send a read-only link to your collection, a set or your want list. Turn any link off and it stops working straight away.</p>
     ${list.length ? `<ul class="shlist">${list.map(x => `<li><span><b>${esc(x.kind === 'set' ? (S.summaries[x.scope]?.name || x.scope) : x.kind === 'want' ? 'Want list' : 'Collection')}</b><span class="small">${x.kind === 'set' ? 'Set' : 'Link'}</span></span><button class="linkbtn" data-shopen="${esc(x.kind)}|${esc(x.scope || '')}">Manage</button></li>`).join('')}</ul>` : ''}
-    <div class="row"><button class="btn pri" data-shopen="collection|">Share my collection</button><button class="btn" data-shopen="want|">Share want list</button></div>
+    <div class="row"><button class="btn" data-shopen="collection|">Share my collection</button><button class="btn" data-shopen="want|">Share want list</button></div>
     <p class="small" style="margin-top:8px">To share one set, open it and tap ⋯.</p>`;
 }
 
@@ -1327,7 +1326,7 @@ function popPip(cid, v, wasOwnedAny) {
 function celebrate(title, sub) {
   document.querySelector('.cele')?.remove();
   const el = document.createElement('div'); el.className = 'cele'; el.setAttribute('role', 'status');
-  el.innerHTML = `<div class="cele-card"><svg class="cele-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="celeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6ec7"/><stop offset=".55" stop-color="#7afcff"/><stop offset="1" stop-color="#ffe66e"/></linearGradient></defs><circle cx="60" cy="60" r="50" pathLength="100"/><path d="M40 61l14 14 27-29" pathLength="100"/></svg><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
+  el.innerHTML = `<div class="cele-card"><svg class="cele-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="celeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8fd2"/><stop offset=".3" stop-color="#c7a4ff"/><stop offset=".55" stop-color="#88ebff"/><stop offset="1" stop-color="#ffe07a"/></linearGradient></defs><circle cx="60" cy="60" r="50" pathLength="100"/><path d="M40 61l14 14 27-29" pathLength="100"/></svg><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
   document.body.append(el);
   if (navigator.vibrate) navigator.vibrate([12, 60, 18]);
   const bye = () => { el.classList.add('out'); setTimeout(() => el.remove(), 300); };
@@ -1804,7 +1803,7 @@ async function viewSettings(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Settings</h1></div>
     <div class="panel"><h2>Import from Collectr</h2>
       <p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
-      <div class="row"><label class="btn pri" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
+      <div class="row"><label class="btn" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
       <div id="impres"></div>
       ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
         <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
