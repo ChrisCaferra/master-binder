@@ -184,7 +184,11 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .tabbar a:focus-visible{outline-offset:-2px;border-radius:var(--r-sm)}
 .tabbar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tabbar a.on{color:var(--ink)}
-.tabbar a.on svg{stroke:var(--star);fill:var(--star-soft)}
+.tabbar svg .fl{fill:none}
+.tabbar a.on svg{stroke:var(--star)}
+.tabbar a.on svg .bd{fill:var(--star-soft)}
+.tabbar a.on svg .fl{fill:var(--star)}
+.tabbar a.on svg path.fl{stroke-width:1}
 .tabbar a:active svg{transform:scale(.9)}
 .tabbar svg{transition:transform var(--t-fast)}
 .tabbar a:hover{color:var(--ink2)}
@@ -375,10 +379,13 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 /* ---------- binder home ---------- */
 .value{padding:18px 18px 16px;border-radius:var(--r-lg);background:var(--s1) var(--gloss);border:1px solid var(--line);box-shadow:var(--rim)}
 .value small{display:block;color:var(--mute);font-size:12.5px;font-weight:600}
-.value .vtop{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,36%);gap:14px;align-items:end}
-.value .big{display:block;font:800 clamp(36px,11vw,50px)/1 var(--display);letter-spacing:-.02em;font-variation-settings:'opsz' 96;white-space:nowrap;margin:6px 0 6px}
-.value .delta{display:block;font-size:13px;text-wrap:balance}
+/* the chart sits under the figure on phones, beside it once there's room */
+.value .vtop{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:end}
+@media(min-width:700px){.value .vtop{grid-template-columns:minmax(0,1fr) minmax(160px,38%);gap:20px}}
+.value .big{display:block;font:800 clamp(36px,11vw,50px)/1 var(--display);letter-spacing:-.01em;font-variation-settings:'opsz' 96;white-space:nowrap;margin:6px 0 6px}
+.value .delta{display:block;font-size:13px}
 .spark{display:block;width:100%;height:48px;color:var(--chart)}
+.spark path{vector-effect:non-scaling-stroke}
 .value .row{display:flex;gap:6px 18px;flex-wrap:wrap;margin-top:14px;padding-top:12px;border-top:1.5px dashed var(--line2);font-size:13px;color:var(--mute)}
 .value .row b{font:600 13px var(--mono);color:var(--ink)}
 .plrow{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:13px;color:var(--mute)}

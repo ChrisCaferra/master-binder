@@ -548,7 +548,7 @@ function sharesPanelHTML() {
   const list = S.myShares || [];
   return `<h2>Share with friends</h2><p>Send a read-only link to your collection, a set or your want list. Turn any link off and it stops working straight away.</p>
     ${list.length ? `<ul class="shlist">${list.map(x => `<li><span><b>${esc(x.kind === 'set' ? (S.summaries[x.scope]?.name || x.scope) : x.kind === 'want' ? 'Want list' : 'Collection')}</b><span class="small">${x.kind === 'set' ? 'Set' : 'Link'}</span></span><button class="linkbtn" data-shopen="${esc(x.kind)}|${esc(x.scope || '')}">Manage</button></li>`).join('')}</ul>` : ''}
-    <div class="row"><button class="btn pri" data-shopen="collection|">Share my collection</button><button class="btn" data-shopen="want|">Share want list</button></div>
+    <div class="row"><button class="btn" data-shopen="collection|">Share my collection</button><button class="btn" data-shopen="want|">Share want list</button></div>
     <p class="small" style="margin-top:8px">To share one set, open it and tap ⋯.</p>`;
 }
 
@@ -1803,7 +1803,7 @@ async function viewSettings(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Settings</h1></div>
     <div class="panel"><h2>Import from Collectr</h2>
       <p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
-      <div class="row"><label class="btn pri" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
+      <div class="row"><label class="btn" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
       <div id="impres"></div>
       ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
         <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
