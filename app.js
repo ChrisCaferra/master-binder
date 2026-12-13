@@ -537,12 +537,26 @@ function openShare(kind, scope, title) {
         if (!sh) { (S.myShares ||= []).push(s2); save(); sh = s2; }
         draw(sh); toast(id === 'shmake' ? 'Share link ready' : 'Share updated');
       }
-      if (id === 'shgo') { if (navigator.share) await navigator.share({ title: `${S.settings.shareName ? S.settings.shareName + "'s " : ''}${title === 'Collection' ? 'Pokémon collection' : title}`, url: shareUrl(sh.id) }).catch(() => {}); else { await navigator.clipboard.writeText(shareUrl(sh.id)); toast('Link copied'); } }
-      if (id === 'shcopy') { await navigator.clipboard.writeText(shareUrl(sh.id)); toast('Link copied'); }
+      if (id === 'shgo') {
+        const url = shareUrl(sh.id);
+        if (!navigator.share) return copyLink(url);
+        // the share sheet must start straight from the tap; if the phone refuses it, copy the link instead
+        try { await navigator.share({ title: `${S.settings.shareName ? S.settings.shareName + "'s " : ''}${title === 'Collection' ? 'Pokémon collection' : title}`, url }); }
+        catch (err) { if (err?.name !== 'AbortError') copyLink(url); }
+      }
+      if (id === 'shcopy') copyLink(shareUrl(sh.id));
       if (id === 'shoff') { await cloud.shares.remove(sh.id); S.myShares = S.myShares.filter(x => x.id !== sh.id); save(); sh = null; draw(sh); toast('Link turned off. It no longer opens.'); }
     } catch (err) { draw(sh); toast('Sharing failed: ' + err.message); }
   };
   sheetBody.onchange = e => { if (e.target.id === 'shname') saveName(); };
+}
+// copy a share link; where the clipboard is blocked, select the link on screen so a long press copies it
+async function copyLink(url) {
+  try { await navigator.clipboard.writeText(url); toast('Link copied'); }
+  catch {
+    const el = $('.shlink span'); if (el) { const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }
+    toast('Press and hold the link to copy it');
+  }
 }
 function sharesPanelHTML() {
   const list = S.myShares || [];
@@ -1535,7 +1549,8 @@ function setMenu(set, getModel, redraw) {
       const ta = $('#missout'); ta.hidden = false; ta.value = txt;
       try { await navigator.clipboard.writeText(txt); toast(`Copied ${lines.length} cards`); } catch { ta.select(); toast('Select and copy the list below'); }
     }
-    if (e.target.id === 'shareset') { closeSheet(); openShare('set', set.id, set.name); return; }
+    // wait for the options sheet's history entry to go, or its Back step closes the share sheet as soon as it opens
+    if (e.target.id === 'shareset') { closeSheetThen(() => openShare('set', set.id, set.name)); return; }
     if (e.target.id === 'refresh') { e.target.disabled = true; await getSet(set.id, true).catch(() => {}); await pool(set.cards, CARD_POOL, c => getCard(c.id, true)); closeSheet(); route(); }
   };
   sheetBody.onsubmit = e => {
