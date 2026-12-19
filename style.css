@@ -6,7 +6,7 @@ The app is your own padded binder, not a dashboard. Every visual choice comes fr
 - Stitching: dashed seams (--stitch) mark empty slots, empty states and binder pages.
 - Index tabs: section headings sit on a rule like the tabs of a binder divider.
 - Holo foil means one thing: you own it (ticked versions, progress, finished sets).
-- Star yellow, the small star on the icon, means one thing: you can do this (primary buttons, the active tab, focus).
+- Star yellow, the small star on the icon, means one thing: you can do this (primary buttons, focus). A soft star tint marks what is selected (tabs, filters, chips, toggles).
 - Labels: Spline Sans Mono for card numbers, counts and version codes, like a collector's label.
 Type: Bricolage Grotesque for titles and big figures, Instrument Sans for reading, Spline Sans Mono for labels.
 Shape: soft-squared everywhere (labels and pockets), circles only for dots. Phone first, a side rail from 1000 px.
@@ -25,6 +25,8 @@ Shape: soft-squared everywhere (labels and pockets), circles only for dots. Phon
   /* meaning */
   --star:#ffd54a;--star-hi:#ffe27e;--on-star:#1c1604;--star-soft:rgba(255,213,74,.12);--star-line:rgba(255,213,74,.42);
   --focus:var(--star);
+  /* selected option (tabs, filters, chips, toggles): a soft star-yellow pocket, the same signal as the active bottom-menu tab */
+  --sel-bg:rgba(255,213,74,.12);--sel-line:rgba(255,213,74,.42);--sel-ink:var(--star-hi);--sel-glow:0 0 14px rgba(255,213,74,.10);
   --up:#62e0a7;--down:#ff9181;--chart:#8fe9ff;
   --foil:linear-gradient(105deg,#ff8fd2 0%,#c7a4ff 27%,#88ebff 52%,#adf6c8 74%,#ffe07a 100%);
   --foil-soft:linear-gradient(105deg,rgba(255,143,210,.16),rgba(136,235,255,.12) 52%,rgba(255,224,122,.14));
@@ -94,7 +96,7 @@ main{max-width:1180px;margin:0 auto;padding:calc(16px + var(--sat)) var(--g) 24p
 .iconbtn svg{width:20px;height:20px}
 .iconbtn select{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:16px}
 .iconbtn:has(select:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
-.iconbtn[aria-expanded=true]{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+.iconbtn[aria-expanded=true]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-line)}
 
 /* ---------- inputs ---------- */
 .field,.find{width:100%;min-height:48px;padding:12px 16px 12px 44px;border-radius:var(--r-btn);border:1px solid var(--line2);background:var(--s1) no-repeat 16px 50%/18px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a6aac2' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='M16 16l5 5'/%3E%3C/svg%3E");font-size:16px;color:var(--ink)}
@@ -149,18 +151,18 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .bar i{display:block;height:100%;background:var(--foil);border-radius:4px;transition:width .5s var(--ease)}
 .delta{font-weight:600;font-size:13.5px;font-variant-numeric:tabular-nums}.delta.up{color:var(--up)}.delta.down{color:var(--down)}.delta.flat{color:var(--mute)}
 
-/* ---------- segmented controls and chips: the selected option is a paper label ---------- */
+/* ---------- segmented controls and chips: the selected option is a star-tinted pocket ---------- */
 .fseg,.segtabs,.pc-ranges,.pc-vtabs,.viewseg{position:relative;isolation:isolate;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:3px;border-radius:var(--r);background:var(--s1);border:1px solid var(--line);box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
 .fseg button,.segtabs a,.pc-ranges button,.pc-vtabs button,.viewseg button{all:unset;box-sizing:border-box;position:relative;z-index:1;cursor:pointer;display:flex;justify-content:center;align-items:center;gap:5px;min-height:38px;padding:0 8px;border-radius:var(--r-sm);font:600 13px var(--text);color:var(--mute);white-space:nowrap;transition:color .2s}
 /* hover only lightens an unselected option, and only with a real pointer (a tap leaves :hover stuck on phones) */
 @media(hover:hover){.fseg button:not([aria-pressed=true]):hover,.segtabs a:not([aria-selected=true]):hover,.pc-ranges button:not([aria-pressed=true]):hover,.pc-vtabs button:not([aria-pressed=true]):hover,.viewseg button:not([aria-pressed=true]):hover{color:var(--ink)}}
 .fseg button:focus-visible,.segtabs a:focus-visible,.pc-ranges button:focus-visible,.pc-vtabs button:focus-visible,.viewseg button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.fseg [aria-pressed=true],.segtabs [aria-selected=true],.pc-ranges [aria-pressed=true],.pc-vtabs [aria-pressed=true],.viewseg [aria-pressed=true]{color:var(--on-ink);background:var(--ink)}
+.fseg [aria-pressed=true],.segtabs [aria-selected=true],.pc-ranges [aria-pressed=true],.pc-vtabs [aria-pressed=true],.viewseg [aria-pressed=true]{color:var(--sel-ink);background:var(--sel-bg);box-shadow:inset 0 0 0 1px var(--sel-line)}
 .fseg .cnt{font:500 11px var(--mono);opacity:.75}
 .fseg [aria-pressed=true] .cnt{opacity:.7}
 /* once the sliding pill is in place it draws the highlight instead of the button */
-.has-thumb>[aria-pressed=true],.has-thumb>[aria-selected=true]{background:none!important}
-.seg-thumb{position:absolute;z-index:0;top:3px;bottom:3px;left:0;border-radius:var(--r-sm);pointer-events:none;background:var(--ink);box-shadow:0 2px 6px rgba(0,0,0,.35),inset 0 -1px 0 rgba(0,0,0,.08);transition:transform .3s var(--ease),width .3s var(--ease)}
+.has-thumb>[aria-pressed=true],.has-thumb>[aria-selected=true]{background:none!important;box-shadow:none!important}
+.seg-thumb{position:absolute;z-index:0;top:3px;bottom:3px;left:0;border-radius:var(--r-sm);pointer-events:none;background:var(--sel-bg);box-shadow:inset 0 0 0 1px var(--sel-line),var(--sel-glow);transition:transform .3s var(--ease),width .3s var(--ease)}
 .seg-thumb.instant{transition:none}
 .segtabs{margin:0 0 16px}
 .segtabs a{min-height:40px;font-size:14px}
@@ -168,12 +170,12 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .chip{flex:none;display:inline-flex;align-items:center;min-height:40px;padding:8px 15px;border-radius:var(--r-sm);border:1px solid var(--line2);background:var(--s1) var(--gloss);transition:background-color var(--t-fast),color var(--t-fast);color:var(--ink2);font:600 13.5px var(--text);white-space:nowrap}
 .chip:hover{color:var(--ink);background-color:var(--s2)}
 .chip:active{transform:scale(.97)}
-.chip[aria-pressed=true]{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-line)}
 .chip .cnt{opacity:.7;font-variant-numeric:tabular-nums}
 .checks{display:flex;flex-wrap:wrap;gap:6px}
 .checks label{position:relative;display:flex;align-items:center;gap:6px;cursor:pointer;min-height:40px;padding:6px 14px;border-radius:var(--r-sm);border:1px solid var(--line2);background:var(--s1);font-weight:500;font-size:13.5px;color:var(--ink)}
 .checks input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
-.checks label:has(input:checked){background:var(--ink);color:var(--on-ink);border-color:var(--ink);font-weight:600}
+.checks label:has(input:checked){background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-line);font-weight:600}
 .checks label:has(input:checked) span::before{content:"✓ "}
 .checks label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
 
@@ -313,7 +315,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .shero .back:active,.shero .binderbtn:active{transform:scale(.96)}
 .shero .binderbtn svg{width:18px;height:18px}
 .shero .followbtn{padding:0 16px}
-.shero .followbtn[aria-pressed=true]{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+.shero .followbtn[aria-pressed=true]{background:linear-gradient(var(--sel-bg),var(--sel-bg)),rgba(21,24,40,.9);color:var(--sel-ink);border-color:var(--sel-line)}
 .shero .slogo{max-height:40px;max-width:140px;object-fit:contain;margin-bottom:12px;filter:drop-shadow(0 3px 8px rgba(0,0,0,.5));align-self:flex-start}
 .shero .title{font-size:clamp(30px,8.4vw,46px)}
 .shero .sub{color:var(--ink2);font-size:12.5px;margin:0 0 4px}
@@ -493,7 +495,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .wantbtn{flex:none;min-height:44px;padding:0 16px;border-radius:var(--r-btn);border:1px solid var(--line2);background:transparent;color:var(--ink);font:600 13.5px var(--text);transition:background-color var(--t-fast),transform var(--t-fast)}
 .wantbtn:hover{background:var(--s2)}
 .wantbtn:active{transform:scale(.97)}
-.wantbtn[aria-pressed=true]{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+.wantbtn[aria-pressed=true]{background:var(--sel-bg);color:var(--sel-ink);border-color:var(--sel-line)}
 .vrows{margin-top:6px}
 .vr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name price' 'name step';gap:4px 12px;align-items:center;padding:12px 12px 12px 16px;margin-top:8px;border-radius:var(--r);background:var(--s2) var(--gloss);border:1px solid var(--line);box-shadow:var(--rim)}
 .vr.on{background:var(--gloss) padding-box,linear-gradient(var(--s2),var(--s2)) padding-box,var(--foil) border-box;border:1.5px solid transparent}
