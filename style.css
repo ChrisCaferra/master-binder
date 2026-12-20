@@ -475,10 +475,10 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .sheet-panel{position:relative;width:min(620px,100%);max-height:94vh;max-height:94dvh;overflow:auto;background:var(--s1) var(--gloss);border:1px solid var(--line2);border-bottom:0;box-shadow:var(--sh3),var(--rim);
   border-radius:var(--r-lg) var(--r-lg) 0 0;padding:10px 20px calc(28px + var(--sab));animation:up .42s cubic-bezier(.32,.72,0,1);overscroll-behavior:contain}
 @media(min-width:760px){.sheet{align-items:center}.sheet-panel{border-radius:var(--r-lg);border-bottom:1px solid var(--line2);max-height:90vh}}
-/* on phones the sheet slides up from below the screen, solid all the way, like a native sheet. The old version
+/* on phones the sheet slides up from below the screen and fades in, like a native sheet. The old version
    faded in over a 60px hop with most of the movement in its first few frames, which are the frames the phone is
    busiest building the sheet, so a dropped frame swallowed the animation and it read as a stutter */
-@keyframes up{from{transform:translateY(100%)}}
+@keyframes up{from{transform:translateY(100%);opacity:0}}
 @keyframes rise{from{transform:translateY(24px) scale(.98);opacity:0}}
 @media(min-width:760px){.sheet-panel{animation:rise .3s var(--ease)}.sheet.closing .sheet-panel{animation-name:sink!important}}
 @keyframes sink{to{transform:translateY(24px) scale(.98);opacity:0}}
@@ -491,7 +491,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .sheet.opening label:has(>select)::after,.sheet.closing label:has(>select)::after{content:"";display:block;min-height:46px;box-sizing:border-box;border-radius:var(--r-sm);border:1px solid var(--line2);background:var(--s1)}
 .sheet.closing .sheet-panel{animation:down .26s cubic-bezier(.4,0,1,1) forwards}
 .sheet.closing .sheet-back{animation:fadeout .24s ease-in forwards}
-@keyframes down{to{transform:translateY(100%)}}
+@keyframes down{to{transform:translateY(100%);opacity:0}}
 @keyframes fadeout{to{opacity:0}}
 .sheet-panel>#sheet-body>.title,.sheet-panel>#sheet-body>h2.title{font-size:22px!important;padding-right:48px}
 
