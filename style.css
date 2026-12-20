@@ -231,18 +231,22 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .progress #progtxt{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .progress .bar{height:3px;margin:0;border-radius:0;background:transparent}
 .progress .bar i{border-radius:0 3px 3px 0;transition:width .3s}
-.shim{display:inline-block;vertical-align:middle;height:.8em;border-radius:5px;background:linear-gradient(90deg,var(--s2) 0%,var(--s3) 50%,var(--s2) 100%) 0 0/200% 100%;animation:shim 1.4s linear infinite}
-@keyframes shim{to{background-position:-200% 0}}
+.shim{display:inline-block;vertical-align:middle;height:.8em;border-radius:5px;background:var(--s2)}
+.shim,.sk{position:relative;overflow:hidden;isolation:isolate}
+.shim::after,.sk::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,var(--shine,var(--s3)),transparent);transform:translateX(-100%);animation:shim 1.4s linear infinite}
+@keyframes shim{to{transform:translateX(100%)}}
 
 /* ---------- card art ---------- */
 .art{position:relative;display:block;aspect-ratio:63/88;border-radius:4.8%/3.4%;overflow:hidden;background:var(--s2);box-shadow:var(--sh2)}
 .art img{position:relative;z-index:1;width:100%;height:100%;object-fit:cover;display:block}
 .noimg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:8px;font-size:11px;color:var(--mute)}
-.foil::after{content:"";position:absolute;inset:0;pointer-events:none;mix-blend-mode:color-dodge;opacity:.28;z-index:2;
+/* the foil layer is 2.6 times the card and slides across it. Moving it (transform) runs on the graphics chip;
+   moving the gradient inside it (background-position) repainted the card every frame */
+.foil::after{content:"";position:absolute;left:0;top:0;width:260%;height:260%;pointer-events:none;mix-blend-mode:color-dodge;opacity:.28;z-index:2;
   background:linear-gradient(115deg,transparent 22%,rgba(255,143,210,.55) 34%,rgba(199,164,255,.45) 41%,rgba(136,235,255,.5) 48%,rgba(255,224,122,.45) 57%,transparent 70%);
-  background-size:260% 260%;background-position:var(--fx,30%) var(--fy,30%)}
+  transform:translate(calc(var(--fx,30%) * -.6154),calc(var(--fy,30%) * -.6154))}
 .foil.live::after{animation:sheen 7s ease-in-out infinite alternate}
-@keyframes sheen{from{background-position:0% 0%}to{background-position:100% 100%}}
+@keyframes sheen{from{transform:translate(0,0)}to{transform:translate(-61.54%,-61.54%)}}
 
 /* ---------- card tiles: art, then name, number and price, then the version buttons ---------- */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:22px 14px}
@@ -261,7 +265,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .tile.none .art::before{content:"";position:absolute;inset:0;border-radius:inherit;border:1.5px dashed var(--stitch);z-index:3;pointer-events:none}
 .tile .no{display:none}
 /* corner badge: versions owned, or a foil tick once every version is in */
-.tile .st{position:absolute;top:6px;right:6px;z-index:4;font:600 10.5px/1 var(--mono);background:rgba(13,15,26,.84);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding:5px 7px;border-radius:6px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
+.tile .st{position:absolute;top:6px;right:6px;z-index:4;font:600 10.5px/1 var(--mono);background:rgba(13,15,26,.9);padding:5px 7px;border-radius:6px;color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
 .tile .st.done{display:block;width:24px;height:24px;padding:0;font-size:0!important;color:transparent;overflow:hidden;border-radius:50%;background:var(--foil);box-shadow:0 2px 8px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.4)}
 .tile .st.done::before{content:"";position:absolute;inset:0;margin:auto;width:12px;height:12px;background:var(--on-ink);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/contain no-repeat}
 .tile .meta{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;margin-top:9px;line-height:1.25}
@@ -361,10 +365,10 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 /* the card drops into its pocket and settles, then the foil sweeps across it once */
 .tile.just .art{animation:drop .5s var(--drop)}
 .tile.just .art::after{content:"";position:absolute;inset:0;z-index:4;pointer-events:none;mix-blend-mode:color-dodge;
-  background:linear-gradient(115deg,transparent 35%,rgba(255,143,210,.7) 44%,rgba(136,235,255,.7) 50%,rgba(255,224,122,.6) 56%,transparent 65%) 0 0/300% 100% no-repeat;animation:sweep .8s .12s ease-out both}
+  width:300%;right:auto;background:linear-gradient(115deg,transparent 35%,rgba(255,143,210,.7) 44%,rgba(136,235,255,.7) 50%,rgba(255,224,122,.6) 56%,transparent 65%);animation:sweep .8s .12s ease-out both}
 @keyframes unwash{from{filter:saturate(.3) brightness(.48)}}
 @keyframes drop{0%{transform:translateY(-10px) scale(1.03)}55%{transform:translateY(1px) scale(.995)}100%{transform:none}}
-@keyframes sweep{from{background-position:100% 0;opacity:1}to{background-position:0 0;opacity:0}}
+@keyframes sweep{from{transform:translateX(-66.667%);opacity:1}to{transform:none;opacity:0}}
 
 /* set finished */
 .cele{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:24px;background:rgba(5,6,12,.6);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:fadein .25s ease-out}
@@ -664,6 +668,13 @@ body.adding .toast{bottom:calc(var(--tab) + var(--sab) + 86px)}
 @media(min-width:900px){.setgrid-2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;align-items:start}}
 
 @media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:6em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:5.5em;margin-inline-start:-6em;color:var(--dim)}}
+@media(pointer:coarse){
+  .tabbar{background:rgb(13,15,26);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .tools{background:rgb(13,15,26);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .addbar{background:rgb(28,32,51);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .sheet-back{background:rgba(4,5,12,.74);-webkit-backdrop-filter:none;backdrop-filter:none}
+  .cele{background:rgba(5,6,12,.72);-webkit-backdrop-filter:none;backdrop-filter:none}
+}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.cele-ring circle,.cele-ring path{stroke-dashoffset:0}}
 .shero .sub{margin:6px 0 0}
 .toolrow{flex-wrap:wrap}
@@ -674,7 +685,7 @@ body.adding .toast{bottom:calc(var(--tab) + var(--sab) + 86px)}
 .cs-acts+.monlinks{margin-top:8px}
 /* loading skeleton */
 .skel{padding-top:72px}
-.sk{border-radius:var(--r-sm);background:linear-gradient(90deg,var(--s1) 0%,var(--s2) 50%,var(--s1) 100%) 0 0/200% 100%;animation:shim 1.4s linear infinite}
+.sk{border-radius:var(--r-sm);background:var(--s1);--shine:var(--s2)}
 .sk-c{border:1.5px dashed var(--line2)}
 .sk-t{height:34px;width:62%}.sk-s{height:14px;width:44%;margin-top:10px}
 .sk-m{height:112px;margin-top:22px;border-radius:var(--r-lg)}.sk-f{height:46px;margin:24px 0 22px;border-radius:var(--r)}

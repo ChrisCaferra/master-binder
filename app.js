@@ -37,8 +37,24 @@ let S = blankStore();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(blankStore(), JSON.parse(raw)); } catch (e) { console.warn('storage unavailable', e); }
 S.settings = Object.assign(blankStore().settings, S.settings || {});
 S.colls ||= {};
-let saveT;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage is full or blocked'); } cloud.changed(); }, 150); }
+let saveT, saveIdle, edits = 0;
+// writing the whole collection out is the slowest thing a tap does (tens of milliseconds on a phone with a big
+// collection), so it waits until the tick's animations have played and the phone is idle. Leaving the app or
+// switching away writes straight away, so nothing is lost
+function writeNow() {
+  clearTimeout(saveT); saveT = 0; if (saveIdle) { window.cancelIdleCallback?.(saveIdle); saveIdle = 0; }
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save: storage is full or blocked'); }
+  cloud.changed();
+}
+// quiet: a save that doesn't change what the grids show (a price recorded while a card is open)
+function save(quiet) {
+  if (!quiet) edits++;
+  clearTimeout(saveT); if (saveIdle) { window.cancelIdleCallback?.(saveIdle); saveIdle = 0; }
+  saveT = setTimeout(() => { saveT = 0; if (window.requestIdleCallback) saveIdle = requestIdleCallback(() => { saveIdle = 0; writeNow(); }, { timeout: 1500 }); else writeNow(); }, 1200);
+}
+const flushSave = () => { if (saveT || saveIdle) writeNow(); };
+addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
 function qty(cardId, v) { return S.cards[cardId]?.[v] || 0; }
 function setQty(cardId, v, n) {
   n = Math.max(0, Math.min(999, n | 0));
@@ -813,11 +829,14 @@ async function viewMon(n, tok) {
 // highlight was, so it still slides when the screen redraws (Sets to Pokémon, chart ranges, binder sizes, bottom menu)
 const thumbAt = new Map();
 const TRACKS = [['.fseg,.segtabs,.pc-ranges,.pc-vtabs', ':scope>[aria-pressed=true],:scope>[aria-selected=true]', 'seg-thumb'], ['.tabbar', ':scope>a.on', 'nav-glow']];
+// only touch the class when it changes: setting it again still counts as a change, which woke the watcher below,
+// which placed the highlights again, every frame, forever (a forced layout on every frame the app was open)
+const mark = (track, on) => { if (track.classList.contains('has-thumb') !== on) track.classList.toggle('has-thumb', on); };
 function placeThumbs() {
   for (const [sel, activeSel, cls] of TRACKS) document.querySelectorAll(sel).forEach(track => {
     const on = track.querySelector(activeSel);
     let th = track.querySelector(':scope>.' + cls);
-    if (!on || !on.offsetWidth) { if (!on) { th?.remove(); track.classList.remove('has-thumb'); } return; }
+    if (!on || !on.offsetWidth) { if (!on) { th?.remove(); mark(track, false); } return; }
     const key = track.className.replace(/\bhas-thumb\b/, '').trim() + ':' + [...track.children].filter(c => c !== th).map(c => c.textContent.trim()).join('|');
     const to = { x: on.offsetLeft, w: on.offsetWidth }, from = thumbAt.get(key);
     thumbAt.set(key, to);
@@ -825,16 +844,23 @@ function placeThumbs() {
     if (!th) {
       th = document.createElement('i'); th.className = cls + ' instant'; th.setAttribute('aria-hidden', 'true'); track.prepend(th);
       set(th, from && (from.x !== to.x || from.w !== to.w) ? from : to);
-      track.classList.add('has-thumb');
+      mark(track, true);
       th.getBoundingClientRect(); // commit the starting point, then slide
       requestAnimationFrame(() => { th.classList.remove('instant'); set(th, to); });
       return;
     }
-    set(th, to); track.classList.add('has-thumb');
+    set(th, to); mark(track, true);
   });
 }
 { let q = 0; const kick = () => { if (q) return; q = requestAnimationFrame(() => { q = 0; placeThumbs(); }); };
-  new MutationObserver(kick).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'hidden', 'class'] });
+  // only changes that can move a highlight count. Placing the highlights measures the page, and doing that for every
+  // tick, toast and scroll-bar fade (they all change a class) cost a forced layout in the middle of their animations
+  const ALL = TRACKS.map(t => t[0]).join(','), el = n => n.nodeType === 1;
+  const near = n => el(n) && !!n.closest(ALL), holds = n => el(n) && (n.matches(ALL) || !!n.querySelector(ALL));
+  new MutationObserver(recs => {
+    for (const r of recs) if (near(r.target) || (r.type === 'childList' ? [...r.addedNodes].some(holds) : !r.target.closest('.grid') && holds(r.target))) return kick();
+  })
+    .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-selected', 'hidden', 'class'] });
   addEventListener('resize', kick); document.fonts?.ready.then(kick); }
 /* ---------- routing ---------- */
 let routeToken = 0;
@@ -1301,7 +1327,7 @@ async function viewSet(id, tok) {
       toast(`${before ? 'Removed' : 'Added'} ${name} · ${label}`, () => { setQty(cid, v, before); refresh(cid); });
       return;
     }
-    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, set, details, fx, draw);
+    const im = e.target.closest('.art'); if (im) openCard(im.dataset.id, set, details, fx, () => refresh(im.dataset.id));
   });
 
   if (stale.length) {
@@ -1361,9 +1387,10 @@ function cardTile(r) {
 
 /* ---------- sheets ---------- */
 const sheet = $('#sheet'), sheetBody = $('#sheet-body');
-let onSheetClose = null;
+let onSheetClose = null, sheetEdits = 0;
 // an open sheet gets its own history entry, so the phone's back button (or swipe back) just closes it
 function openSheet(html, onClose) {
+  if (sheet.hidden) sheetEdits = edits;
   if (sheet.hidden && !history.state?.sheet) try { history.pushState({ ...(history.state || {}), sheet: 1 }, ''); } catch {}
   sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30);
 }
@@ -1392,6 +1419,9 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
 async function openCard(cardId, set, details, fx, redraw) {
   let d = details?.[cardId];
+  // the page behind redraws only if something changed while the card was open, and only once the sheet has
+  // finished sliding away: rebuilding a 250 card grid in the same moment made the close stutter
+  if (redraw) { const was = redraw, fresh = !d; redraw = () => { if (!fresh && edits === sheetEdits) return; const tok = routeToken; setTimeout(() => { if (tok === routeToken) was(); }, 280); }; }
   if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
   fx = fx || await getFx();
   await getDex();
@@ -1459,7 +1489,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       ${collUI.adding && S.colls[collUI.adding] ? '' : collBlock()}
       <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(niceDate(d.pricing.tcgplayer.updated)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
     </div>`;
-    save();
+    save(true);
     if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
     const big = $('#bigcard'), stage = big.parentElement;
     const tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
