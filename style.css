@@ -473,17 +473,23 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .sheet{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
 .sheet-back{position:absolute;inset:0;background:rgba(4,5,12,.66);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fadein .28s ease-out}
 .sheet-panel{position:relative;width:min(620px,100%);max-height:94vh;max-height:94dvh;overflow:auto;background:var(--s1) var(--gloss);border:1px solid var(--line2);border-bottom:0;box-shadow:var(--sh3),var(--rim);
-  border-radius:var(--r-lg) var(--r-lg) 0 0;padding:10px 20px calc(28px + var(--sab));animation:up .3s var(--ease);overscroll-behavior:contain}
+  border-radius:var(--r-lg) var(--r-lg) 0 0;padding:10px 20px calc(28px + var(--sab));animation:up .42s cubic-bezier(.32,.72,0,1);overscroll-behavior:contain}
 @media(min-width:760px){.sheet{align-items:center}.sheet-panel{border-radius:var(--r-lg);border-bottom:1px solid var(--line2);max-height:90vh}}
-@keyframes up{from{transform:translateY(60px);opacity:0}}
+/* on phones the sheet slides up from below the screen, solid all the way, like a native sheet. The old version
+   faded in over a 60px hop with most of the movement in its first few frames, which are the frames the phone is
+   busiest building the sheet, so a dropped frame swallowed the animation and it read as a stutter */
+@keyframes up{from{transform:translateY(100%)}}
+@keyframes rise{from{transform:translateY(24px) scale(.98);opacity:0}}
+@media(min-width:760px){.sheet-panel{animation:rise .3s var(--ease)}.sheet.closing .sheet-panel{animation-name:sink!important}}
+@keyframes sink{to{transform:translateY(24px) scale(.98);opacity:0}}
 .grabber{width:36px;height:4px;border-radius:4px;background:var(--s4);margin:0 auto 6px}
 .sheet-x{position:absolute;top:12px;right:14px;width:44px;height:44px;border-radius:var(--r-btn);border:1px solid var(--line2);background:var(--s2);font-size:22px;line-height:1;z-index:3;color:var(--ink);transition:background-color var(--t-fast),transform var(--t-fast)}
 .sheet-x:hover{background:var(--s3)}
 .sheet-x:active{transform:scale(.94)}
 .sheet.closing{z-index:49;pointer-events:none}
-.sheet.closing .sheet-panel{animation:down .24s cubic-bezier(.4,0,1,1) forwards}
+.sheet.closing .sheet-panel{animation:down .26s cubic-bezier(.4,0,1,1) forwards}
 .sheet.closing .sheet-back{animation:fadeout .24s ease-in forwards}
-@keyframes down{to{transform:translateY(60px);opacity:0}}
+@keyframes down{to{transform:translateY(100%)}}
 @keyframes fadeout{to{opacity:0}}
 .sheet-panel>#sheet-body>.title,.sheet-panel>#sheet-body>h2.title{font-size:22px!important;padding-right:48px}
 

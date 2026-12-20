@@ -924,6 +924,15 @@ function redrawInPlace() {
 
 /* ---------- binder (home) ---------- */
 const startedSets = () => Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-')));
+// the big picture in a card's sheet starts as the small one the grid already has (loaded and ready, so it's there
+// from the first frame of the slide) and swaps to the sharp one once that has downloaded and decoded off screen
+const HI_READY = new Set();
+const bigImg = (image, alt) => { if (!image) return ''; const hi = imgUrl(image, 'high'); return HI_READY.has(hi) ? `<img src="${esc(hi)}" alt="${esc(alt)}" onerror="this.remove()">` : `<img src="${esc(imgUrl(image, 'low'))}" data-hi="${esc(hi)}" alt="${esc(alt)}" onerror="this.remove()">`; };
+function sharpen(box) {
+  const im = box?.querySelector('img[data-hi]'); if (!im) return;
+  const hi = im.dataset.hi, pre = new Image(); pre.src = hi;
+  pre.decode().then(() => { HI_READY.add(hi); if (im.isConnected) { im.src = hi; im.removeAttribute('data-hi'); } }).catch(() => {});
+}
 const artImg = (image, q = 'low', alt = '') => image ? `<img src="${esc(imgUrl(image, q))}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="this.remove()">` : '';
 async function viewBinder(tok) {
   const sums = startedSets();
@@ -1392,7 +1401,7 @@ let onSheetClose = null, sheetEdits = 0;
 function openSheet(html, onClose) {
   if (sheet.hidden) sheetEdits = edits;
   if (sheet.hidden && !history.state?.sheet) try { history.pushState({ ...(history.state || {}), sheet: 1 }, ''); } catch {}
-  sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus(), 30);
+  sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus({ preventScroll: true }), 450); // after the slide: focusing mid-slide repainted the sheet
 }
 function closeSheet() {
   if (sheet.hidden) return;
@@ -1461,7 +1470,7 @@ async function openCard(cardId, set, details, fx, redraw) {
     sheetBody.innerHTML = `<div class="cs">
       <div class="cs-head"><h2 id="sheet-title">${esc(brief.name)}</h2>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · <span class="num">${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}</span>${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p></div>
-      <div class="stage"><span class="art foil live" id="bigcard">${artImg(brief.image, 'high', brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
+      <div class="stage"><span class="art foil live" id="bigcard">${bigImg(brief.image, brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
       <div class="vrows">
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
         <div class="vr ${q ? 'on' : ''}">
@@ -1492,6 +1501,7 @@ async function openCard(cardId, set, details, fx, redraw) {
     save(true);
     if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
     const big = $('#bigcard'), stage = big.parentElement;
+    sharpen(big);
     const tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
     stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
     stage.onpointerleave = () => { big.style.removeProperty('--ry'); big.style.removeProperty('--rx'); big.classList.add('live'); };
