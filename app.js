@@ -2,6 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
+const BUILD = 'v26'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -1401,6 +1402,9 @@ let onSheetClose = null, sheetEdits = 0;
 function openSheet(html, onClose) {
   if (sheet.hidden) sheetEdits = edits;
   if (sheet.hidden && !history.state?.sheet) try { history.pushState({ ...(history.state || {}), sheet: 1 }, ''); } catch {}
+  // while the sheet slides in, its drop-downs are swapped for empty look-alike boxes: in Chrome a <select> inside a
+  // moving panel makes it repaint the whole panel and the page behind it on every frame of the slide
+  if (sheet.hidden) { fpsMeter.mark('Last sheet open'); sheet.classList.add('opening'); const panel = sheet.querySelector('.sheet-panel'), done = e => { if (e && e.target !== panel) return; sheet.classList.remove('opening'); panel.removeEventListener('animationend', done); }; panel.addEventListener('animationend', done); setTimeout(done, 700); }
   sheetBody.innerHTML = html; sheet.hidden = false; onSheetClose = onClose || null; document.body.style.overflow = 'hidden'; setTimeout(() => sheet.querySelector('.sheet-x').focus({ preventScroll: true }), 450); // after the slide: focusing mid-slide repainted the sheet
 }
 function closeSheet() {
@@ -1879,7 +1883,8 @@ async function viewSettings(tok) {
       <p class="note">No free source offers Australian prices. Values are US (or EU) market prices converted to AUD at the daily rate${fx.date ? ` (${esc(niceDate(fx.date))})` : ''}. Treat them as a guide. Use a card's manual price when you know the local value.</p>
     </div>
     <div class="panel"><h2>Data</h2><p class="small">Card data and images: TCGdex. Exchange rates: Frankfurter. Not affiliated with or endorsed by The Pokémon Company.</p>
-      <div class="row"><button class="btn" id="clrcache">Clear cached card data</button></div>
+      <div class="row"><button class="btn" id="clrcache">Clear cached card data</button><button class="btn" id="fpsbtn">${fpsMeter.on ? 'Hide' : 'Show'} frame meter</button></div>
+      <p class="small">Version ${BUILD}</p>
       <div class="danger-zone"><p class="small">Removes every card, want and price you've entered from this device.</p><button class="btn danger" id="wipe">Delete my collection</button></div></div>`;
   $('#src').value = S.settings.source;
   $('#src').onchange = e => { S.settings.source = e.target.value; save(); toast('Price source saved'); };
@@ -1969,6 +1974,7 @@ async function viewSettings(tok) {
   $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
   $('#droppend') && ($('#droppend').onclick = e => { if (e.target.dataset.sure) { S.pending = []; save(); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to discard'; } });
   $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Cache cleared'); };
+  $('#fpsbtn').onclick = e => { fpsMeter.toggle(); e.target.textContent = (fpsMeter.on ? 'Hide' : 'Show') + ' frame meter'; };
   let wipeT;
   $('#wipe').onclick = e => {
     const b = e.currentTarget;
@@ -2291,6 +2297,34 @@ function mergeSeries(local, rows, max) {
   };
   addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(place); }, { passive: true });
 }
+
+/* ---------- frame meter (Settings, Data): a testing aid for checking animations on a real phone ----------
+   Shows the version, the live frame rate, and for the last card sheet opened: frames shown in its first 0.6 s,
+   how many were dropped and the slowest one. Off by default; the choice is kept on this device only */
+const fpsMeter = (() => {
+  const KEY_ = 'mb-fps'; let on = false, el = null, raf = 0, last = 0, ticks = [], rec = null, lastOpen = '', slow = '';
+  const frame = now => {
+    const dt = now - last; last = now; ticks.push(now); while (ticks.length && now - ticks[0] > 1000) ticks.shift();
+    if (rec) { if (dt < 1000) rec.f.push(dt); if (now - rec.t0 > 600) { const f = rec.f, drop = f.reduce((a, x) => a + Math.max(0, Math.round(x / 16.7) - 1), 0); lastOpen = `${rec.name}: ${f.length} frames, ${drop} dropped, slowest ${Math.round(Math.max(0, ...f))} ms`; rec = null; } }
+    if (el) el.textContent = `${BUILD} · ${ticks.length} fps${lastOpen ? '\n' + lastOpen : ''}${slow ? '\n' + slow : ''}`;
+    raf = requestAnimationFrame(frame);
+  };
+  let po = null;
+  const start = () => {
+    el = document.createElement('div'); el.className = 'fpsm'; el.setAttribute('aria-hidden', 'true'); document.body.append(el);
+    last = performance.now(); raf = requestAnimationFrame(frame);
+    // the slowest piece of script work in a recent frame, where the browser can say (Chrome 123+)
+    try { po = new PerformanceObserver(l => { for (const e of l.getEntries()) if (e.duration > 50) { const s = (e.scripts || []).sort((a, b) => b.duration - a.duration)[0]; slow = `long frame ${Math.round(e.duration)} ms${s ? ': ' + (s.sourceFunctionName || s.invoker || 'script') + ' ' + Math.round(s.duration) + ' ms' : ''}`; } }); po.observe({ type: 'long-animation-frame', buffered: false }); } catch {}
+  };
+  const stop = () => { cancelAnimationFrame(raf); el?.remove(); el = null; po?.disconnect(); };
+  try { on = localStorage.getItem(KEY_) === '1'; } catch {}
+  if (on) start();
+  return {
+    get on() { return on; },
+    toggle() { on = !on; try { localStorage.setItem(KEY_, on ? '1' : '0'); } catch {} on ? start() : stop(); },
+    mark(name) { if (on) rec = { name, t0: performance.now(), f: [] }; },
+  };
+})();
 
 /* ---------- start ---------- */
 const signingIn = cloud.enabled && /access_token=/.test(location.hash);
