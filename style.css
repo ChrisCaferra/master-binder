@@ -313,7 +313,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .v3 .tile .st.done{width:20px;height:20px;padding:0}
 .v3 .tile .st.done::before{width:10px;height:10px}
 .v3 .pips{gap:4px;margin-top:6px}
-.v3 .pip{min-width:0;flex:1 1 0;max-width:46px;height:28px;padding:0 4px;font-size:10.5px}
+.v3 .pip{min-width:max-content;flex:1 1 0;max-width:46px;height:28px;padding:0 4px;font-size:10.5px}
 .grid.vlist{grid-template-columns:1fr;gap:6px}
 @media(min-width:900px){.grid.vlist{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .vlist .tile{display:grid;grid-template-columns:52px minmax(0,1fr);column-gap:14px;align-items:center;padding:8px 12px 8px 8px;border-radius:var(--r);background:var(--s1) var(--gloss);border:1px solid var(--line);box-shadow:var(--rim)}
