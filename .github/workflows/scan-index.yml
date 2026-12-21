@@ -1,0 +1,39 @@
+name: Scanner card list
+
+# Adds newly released cards to the scanner's picture index, so they're recognised without anyone running the script
+on:
+  schedule:
+    - cron: '0 18 * * 0'   # Mondays, 4am Brisbane time
+  workflow_dispatch: {}      # run it by hand from the Actions tab
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency: scan-index
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pillow urllib3
+      - run: python3 scripts/build-scan-index.py
+      - name: Save new cards to main
+        id: save
+        run: |
+          if [ -z "$(git status --porcelain scan)" ]; then echo "No new cards"; exit 0; fi
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scan && git commit -qm "Scanner: add newly released cards"
+          git pull -q --rebase origin main && git push -q origin HEAD:main
+          echo "added=yes" >> "$GITHUB_OUTPUT"
+      # a push made by a workflow doesn't publish the site, so ask for it
+      - name: Publish the site
+        if: steps.save.outputs.added == 'yes' || github.event_name == 'workflow_dispatch'
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"
+        env:
+          GH_TOKEN: ${{ github.token }}

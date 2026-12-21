@@ -5,6 +5,8 @@
     python3 scripts/build-scan-index.py          adds cards released since the last run
     python3 scripts/build-scan-index.py --full   starts again from nothing (about 20,000 small downloads)
 
+The scan-index workflow runs this every week and saves what it finds to main.
+
 Writes scan/cards.json (which card each fingerprint belongs to) and scan/cards.bin (mean, basis, fingerprints).
 The fingerprint must match fingerprint() in app.js: 16 x 22 averages, each colour compared with its surroundings
 so glare and shop lighting cancel out, then squeezed to K numbers.
