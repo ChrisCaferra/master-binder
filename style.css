@@ -584,7 +584,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .vr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'name price' 'name step';gap:4px 12px;align-items:center;padding:12px 12px 12px 16px;margin-top:8px;border-radius:var(--r);background:var(--s2) var(--gloss);border:1px solid var(--line);box-shadow:var(--rim)}
 .vr.on{background:var(--gloss) padding-box,linear-gradient(var(--s2),var(--s2)) padding-box,var(--foil) border-box;border:1.5px solid transparent}
 .vr .vname{grid-area:name;min-width:0}
-.vr .vn{font:600 15px var(--mono);letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vr .vn{font:600 15px var(--mono);letter-spacing:.01em;overflow-wrap:anywhere}
 .vr .vfull{font:500 14px var(--text);color:var(--ink2);margin-left:4px}
 .vr .vs{font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vr .vp{grid-area:price;justify-self:end;font:700 17px var(--display);letter-spacing:-.01em;font-variant-numeric:tabular-nums;white-space:nowrap}
