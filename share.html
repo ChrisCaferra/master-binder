@@ -29,15 +29,49 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--text)}
 .wrap{max-width:920px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top,0px)) 20px 60px}
-.hero{position:relative;overflow:hidden;border-radius:20px;padding:24px 20px 20px;background:var(--glass) var(--gloss);border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
-
-.hero>*{position:relative}
+/* the page takes its colour from the best card in it, the same as the covers in the app */
+.wash{position:absolute;z-index:-1;left:0;right:0;top:0;height:min(620px,90vh);overflow:hidden;pointer-events:none;-webkit-mask:linear-gradient(#000 25%,transparent);mask:linear-gradient(#000 25%,transparent)}
+.wash img{width:120%;height:120%;margin:-10%;object-fit:cover;filter:blur(46px) saturate(1.9) brightness(.55);opacity:.75}
+.hero{display:grid;justify-items:center;text-align:center;padding:8px 0 0}
+.hero .stats{width:100%;text-align:left}
+.stand{perspective:1000px;margin:18px 0 22px}
+.cover{position:relative;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr);justify-items:center;gap:12px;width:min(62vw,250px);aspect-ratio:.76;padding:18px 16px 20px 34px;border-radius:6px 16px 16px 6px;background:var(--glass2);transform:rotateY(-9deg);box-shadow:0 26px 40px -10px rgba(2,3,10,.8),6px 4px 0 -1px rgba(226,230,250,.16),9px 6px 0 -2px rgba(226,230,250,.08)}
+.cover>img{position:absolute;left:-30%;top:-30%;width:160%;height:160%;object-fit:cover;filter:blur(22px) saturate(2.1) brightness(.58)}
+.cover::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.42) 0,rgba(0,0,0,.18) 16px,rgba(0,0,0,.5) 19px,rgba(255,255,255,.14) 21px,transparent 27px),radial-gradient(120% 80% at 25% 0,rgba(255,255,255,.17),transparent 60%)}
+.cover::after{content:"";position:absolute;inset:7px 7px 7px 28px;border:1.5px dashed rgba(255,255,255,.22);border-radius:10px;pointer-events:none}
+.cover.done::after{inset:0;border:3px solid transparent;border-radius:inherit;background:var(--foil) border-box;-webkit-mask:linear-gradient(#000 0 0) padding-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) padding-box exclude,linear-gradient(#000 0 0)}
+.cover>span{position:relative;z-index:1}
+.cv-logo{display:grid;place-items:center;height:52px;width:100%;font:800 20px/1.05 var(--display)}
+.cv-window{height:100%;aspect-ratio:63/88;border-radius:8px;overflow:hidden;background:rgba(0,0,0,.24);box-shadow:0 10px 24px rgba(0,0,0,.45),0 0 0 4px rgba(255,255,255,.09)}
+.cv-window img,.fan img{display:block;width:100%;height:100%;object-fit:cover}
+.fan{display:grid;justify-items:center;padding:6px 0 14px}
+.fan button{all:unset;cursor:pointer;grid-area:1/1;width:min(40vw,176px);aspect-ratio:63/88;border-radius:9px;overflow:hidden;box-shadow:0 18px 34px -8px rgba(2,3,10,.8),0 0 0 1px rgba(255,255,255,.14)}
+.fan button:nth-child(1){z-index:5}
+.fan button:nth-child(2){z-index:4;transform:translate(-44%,6%) rotate(-9deg)}
+.fan button:nth-child(3){z-index:3;transform:translate(44%,6%) rotate(9deg)}
+.fan button:nth-child(4){z-index:2;transform:translate(-78%,17%) rotate(-17deg) scale(.94)}
+.fan button:nth-child(5){z-index:1;transform:translate(78%,17%) rotate(17deg) scale(.94)}
+.fan button:first-child:nth-last-child(2){transform:translate(22%)}.fan button:last-child:nth-child(2){transform:translate(-22%,6%) rotate(-9deg)}
+@media(min-width:561px){.fan{padding-bottom:44px}}
+@media(max-width:560px){.fan button:nth-child(n+4){display:none}}
+/* a card up close */
+.look{border:0;padding:0;margin:auto;background:none;color:var(--ink);text-align:center;max-width:none;max-height:none;overflow:visible}
+.look::backdrop{background:rgba(6,7,14,.88)}
+.look[open]{animation:lk .28s cubic-bezier(.2,.9,.3,1.1)}
+.look .pic{position:relative;width:min(82vw,54vh,420px);aspect-ratio:63/88;border-radius:4.6%/3.3%;overflow:hidden;background:var(--glass2);box-shadow:0 30px 60px -12px rgba(0,0,0,.9)}
+.look .pic img{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
+.look h3{font:800 22px/1.15 var(--display);letter-spacing:-.02em;margin:18px 0 2px}
+.look p{margin:0;color:var(--mute);font-size:14px}
+.look .chips{justify-content:center;margin-top:12px}.look .chip{font-size:12.5px;padding:5px 11px}
+.look form button{all:unset;cursor:pointer;margin-top:18px;padding:11px 24px;border-radius:12px;background:var(--glass2);border:1px solid var(--edge);font:600 14px var(--text)}
+.look form button:focus-visible,.fan button:focus-visible,.card .art:focus-visible{outline:2px solid var(--star);outline-offset:3px}
+@keyframes lk{from{opacity:0;transform:scale(.9)}}
+@media(prefers-reduced-motion:reduce){.look[open]{animation:none}}
 .kicker{display:inline-block;font:600 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
 h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margin:8px 0 4px}
-.slogo{max-height:54px;max-width:180px;object-fit:contain;display:block;margin:6px 0 10px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}
 .sub{color:var(--mute);font-size:14px;margin:0}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:10px;margin-top:18px}
-.stat{padding:12px 14px;border-radius:14px;background:var(--bg);border:1px solid var(--edge)}
+.stat{padding:12px 14px;border-radius:14px;background:rgba(13,15,26,.55);border:1px solid var(--edge)}
 .stat span{display:block;font-size:12px;color:var(--mute);font-weight:600}
 .stat b{display:block;font:800 clamp(17px,5vw,22px)/1.2 var(--display);letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
 .bar{height:5px;border-radius:5px;background:#262b42;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--foil);border-radius:5px}
@@ -49,7 +83,7 @@ h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margi
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--on-ink)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}
 @media(max-width:560px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 8px}}
-.card .art{position:relative;aspect-ratio:63/88;border-radius:6px;overflow:hidden;background:#1c2033;box-shadow:0 6px 16px rgba(3,4,12,.38)}
+.card .art{all:unset;cursor:pointer;display:block;position:relative;aspect-ratio:63/88;border-radius:6px;overflow:hidden;background:#1c2033;box-shadow:0 6px 16px rgba(3,4,12,.38)}
 .card .art img{width:100%;height:100%;object-fit:cover;display:block}
 .card .no{position:absolute;bottom:4px;left:4px;font:600 10px var(--mono);background:rgba(13,15,26,.84);padding:2px 6px;border-radius:4px}
 .card .qty{position:absolute;top:4px;right:4px;font:600 10px var(--mono);background:var(--foil);color:var(--on-ink);padding:2px 6px;border-radius:4px}
@@ -112,7 +146,7 @@ h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margi
   const tile = c => {
     const owned = (c.v || []).filter(v => v[1] > 0), have = owned.length > 0, full = kind === 'set' && owned.length === (c.v || []).length && have;
     const top = Math.max(0, ...(c.v || []).map(v => v[2] || 0)), q = owned.reduce((a, v) => a + v[1], 0);
-    return `<div class="card ${kind === 'set' && !have ? 'miss' : ''} ${full ? 'full' : ''}"><div class="art">${img(c.img)}${c.no ? `<span class="no">#${esc(c.no)}</span>` : ''}${kind !== 'want' && q > 1 ? `<span class="qty">×${q}</span>` : ''}</div>
+    return `<div class="card ${kind === 'set' && !have ? 'miss' : ''} ${full ? 'full' : ''}"><button class="art" data-c="${cards.indexOf(c)}" aria-label="${esc(c.n)}, look closer">${img(c.img)}${c.no ? `<span class="no">#${esc(c.no)}</span>` : ''}${kind !== 'want' && q > 1 ? `<span class="qty">×${q}</span>` : ''}</button>
       <div class="nm" title="${esc(c.n)}">${esc(c.n)}</div><div class="meta"><span>${esc(c.s || '')}</span><b>${top ? aud(top) : ''}</b></div>
       <div class="chips">${(c.v || []).map(v => `<span class="chip ${kind === 'want' || v[1] > 0 ? 'on' : ''}">${esc(v[0])}${v[1] > 1 ? '×' + v[1] : ''}</span>`).join('')}</div>
       ${kind === 'want' && c.t != null ? `<div class="target">Looking under ${aud(c.t)}</div>` : ''}</div>`;
@@ -122,18 +156,36 @@ h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margi
     document.getElementById('grid').innerHTML = list.length ? list.map(tile).join('') : '<div class="empty" style="grid-column:1/-1">Nothing here.</div>';
     document.querySelectorAll('[data-f]').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === f));
   };
+  // the best cards go up front: the most valuable owned ones, or the most valuable wanted
+  const worth = c => Math.max(0, ...(c.v || []).filter(v => kind === 'want' || v[1] > 0).map(v => v[2] || 0));
+  const best = cards.filter(c => c.img && (kind === 'want' || (c.v || []).some(v => v[1] > 0))).sort((a, b) => worth(b) - worth(a)).slice(0, 5);
+  const logo = d.set?.logoSrc || (d.set?.logo ? d.set.logo + '.webp' : '');
+  const stand = kind === 'set'
+    ? `<div class="stand"><div class="cover ${st.master?.[1] && st.master[0] >= st.master[1] ? 'done' : ''}">${best[0] ? img(best[0].img) : ''}<span class="cv-logo">${logo ? `<img src="${esc(logo)}" alt="" style="max-width:80%;max-height:52px;object-fit:contain;filter:drop-shadow(0 2px 5px rgba(0,0,0,.55))" onerror="this.replaceWith(${esc(JSON.stringify(d.set?.name || ''))})">` : esc(d.set?.name)}</span><span class="cv-window">${best[0] ? img(best[0].img, 'high') : ''}</span></div></div>`
+    : best.length ? `<div class="stand fan">${best.map(c => `<button data-c="${cards.indexOf(c)}" aria-label="${esc(c.n)}, look closer">${img(c.img, 'high')}</button>`).join('')}</div>` : '';
   app.innerHTML = `
+    ${best[0] ? `<div class="wash" aria-hidden="true">${img(best[0].img)}</div>` : ''}
     <section class="hero">
       <span class="kicker">Master Binder</span>
-      ${kind === 'set' && (d.set?.logoSrc || d.set?.logo) ? `<img class="slogo" src="${esc(d.set.logoSrc || d.set.logo + '.webp')}" alt="" onerror="this.remove()">` : ''}
+      ${stand}
       <h1>${head}</h1>
       <p class="sub">${kind === 'set' && d.set?.serie ? esc(d.set.serie) + ' · ' : ''}${updated ? 'Updated ' + esc(updated) : ''}</p>
       <div class="stats">${stats}</div>
     </section>
     <div class="tools"><h2>${kind === 'want' ? 'Wanted' : kind === 'set' ? 'Cards' : 'Most valuable first'}</h2>${filters ? `<div class="seg">${filters.map(([k, l]) => `<button data-f="${k}">${l}</button>`).join('')}</div>` : ''}</div>
     <div class="grid" id="grid"></div>
-    <p class="foot">Prices are US market prices converted to AUD, as a guide.<br>Shared with <a href="./">Master Binder</a>, a Pokémon TCG collection tracker.</p>`;
-  app.onclick = e => { const b = e.target.closest('[data-f]'); if (b) { f = b.dataset.f; draw(); } };
+    <p class="foot">Prices are US market prices converted to AUD, as a guide.<br>Shared with <a href="./">Master Binder</a>, a Pokémon TCG collection tracker.</p>
+    <dialog class="look" id="look" aria-label="Card"></dialog>`;
+  const look = document.getElementById('look');
+  look.onclick = e => { if (e.target === look) look.close(); };
+  const openLook = c => {
+    const v = (c.v || []).filter(x => kind === 'want' || x[1] > 0), show = v.length ? v : c.v || [];
+    look.innerHTML = `<div class="pic">${img(c.img)}${img(c.img, 'high').replace('loading="lazy"', '')}</div><h3>${esc(c.n)}</h3><p>${[c.s || d.set?.name, c.no ? '#' + c.no : '', kind === 'set' && !v.length ? 'Still looking for this one' : ''].filter(Boolean).map(esc).join(' · ')}</p>
+      <div class="chips">${show.map(x => `<span class="chip ${v.length ? 'on' : ''}">${esc(x[0])}${x[1] > 1 ? ' ×' + x[1] : ''}${x[2] ? ' ' + aud(x[2]) : ''}</span>`).join('')}</div><form method="dialog"><button>Close</button></form>`;
+    look.showModal();
+  };
+  app.onclick = e => { const c = e.target.closest('[data-c]'); if (c) return openLook(cards[+c.dataset.c]);
+    const b = e.target.closest('[data-f]'); if (b) { f = b.dataset.f; draw(); } };
   draw();
 })();
 </script>
