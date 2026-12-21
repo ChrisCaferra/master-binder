@@ -625,13 +625,12 @@ async function viewSetBinder(id, tok) {
   const pageEl = p => {
     if (p < 0 || p >= n) return el('bv-page bk-none', blankPage());
     if (pages.has(p)) return pages.get(p);
-    const per = binderUI.size, pg = slots.slice(p * per, p * per + per); while (pg.length < per) pg.push(null);
+    const per = binderUI.size, sharp = per === 4 || two, pg = slots.slice(p * per, p * per + per); while (pg.length < per) pg.push(null);
     const done = pg.filter(s => s?.own).length, real = pg.filter(Boolean).length;
     const x = el('bv-page', `<div class="bv-ph"><span>Page ${p + 1}</span><span class="${done === real ? 'full' : ''}">${done}/${real}</span></div>
       <div class="bv-grid">${pg.map(s => !s ? '<div class="bv-pocket empty"></div>' : `<button class="bv-pocket ${s.own ? 'own' : 'miss'}" data-card="${esc(s.c.id)}" aria-label="${esc(s.c.name)} number ${esc(s.c.localId)} ${esc(s.tag || '')}, ${s.own ? 'owned' : 'missing'}">
-        ${s.c.image ? `<img src="${esc(imgUrl(s.c.image, per === 4 || two ? 'high' : 'low'))}" alt="" draggable="false" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'noimg',textContent:this.closest('button').dataset.nm}))">` : `<span class="noimg">${esc(s.c.name)}</span>`}
+        <span class="noimg">${esc(s.c.name)}</span>${s.c.image ? `<img src="${esc(imgUrl(s.c.image, sharp ? 'high' : 'low'))}" ${sharp ? `style="background-image:url('${esc(imgUrl(s.c.image, 'low'))}')"` : ''} alt="" draggable="false" decoding="async" onerror="this.remove()">` : ''}
         <span class="bv-no">${esc(s.c.localId)}${binderUI.mode === 'master' && s.tag && s.tag !== 'N' ? ' ' + esc(s.tag) : ''}</span>${s.q > 1 ? `<span class="bv-q">×${s.q}</span>` : ''}</button>`).join('')}</div>`);
-    x.querySelectorAll('.bv-pocket[data-card]').forEach((b, i) => { b.dataset.nm = pg[i].c.name; });
     pages.set(p, x);
     return x;
   };
@@ -648,7 +647,7 @@ async function viewSetBinder(id, tok) {
     turn = null; book.classList.remove('turning');
     stage.replaceChildren(...(two ? [pageEl(page), pageEl(page + 1)] : [pageEl(page)]));
     label();
-    for (const p of two ? [page + 2, page + 3, page - 2, page - 1] : [page + 1, page - 1]) if (p >= 0 && p < n) pageEl(p);
+    for (const p of two ? [page + 2, page + 3, page - 2, page - 1, page + 4, page + 5] : [page + 1, page - 1, page + 2]) if (p >= 0 && p < n) pageEl(p);
     // keep a few pages either side; a 90 page binder doesn't need them all in memory
     for (const p of pages.keys()) if (Math.abs(p - page) > 6) pages.delete(p);
   };
@@ -1587,6 +1586,7 @@ function finishOf(d, v) {
   if (!v) return 'plain';
   if (v.key === 'reverse' || /reverse/i.test(v.label || '')) return 'rev';
   if (FULL_FOIL.test(d?.rarity || '')) return 'full';
+  if (v.key === 'firstEdition' && d?.variants?.holo) return 'holo';
   if (v.key === 'holo' || (v.key !== 'normal' && /holo/i.test((v.label || '') + (d?.rarity || '')))) return 'holo';
   return 'plain';
 }
