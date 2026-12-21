@@ -1581,7 +1581,7 @@ function pageDone(set, slots, p) {
   document.body.append(a);
   if (navigator.vibrate) navigator.vibrate([10, 50, 10, 50, 16]);
   const bye = () => { a.classList.add('out'); setTimeout(() => a.remove(), 300); }, t = setTimeout(bye, 4600);
-  a.addEventListener('click', () => { clearTimeout(t); a.remove(); binderAt = { id: set.id, page: p }; });
+  a.addEventListener('click', () => { clearTimeout(t); a.remove(); $('#toast').classList.remove('show'); /* its Undo belongs to the checklist */ binderAt = { id: set.id, page: p }; });
 }
 function cardTile(r) {
   const { c, vrows } = r;
