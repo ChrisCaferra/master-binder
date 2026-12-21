@@ -77,10 +77,11 @@ h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margi
 .bar{height:5px;border-radius:5px;background:#262b42;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--foil);border-radius:5px}
 .tools{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:22px 0 14px;flex-wrap:wrap}
 .tools h2{font:700 12.5px var(--display);letter-spacing:.05em;text-transform:uppercase;color:var(--ink);margin:0;padding:7px 13px 6px;border-radius:9px;background:var(--glass2);border:1px solid var(--edge)}
-.seg{display:flex;padding:3px;border-radius:14px;background:var(--glass);border:1px solid var(--edge)}
-.seg button{all:unset;cursor:pointer;padding:8px 14px;border-radius:10px;font:600 13px var(--text);color:var(--mute)}
+.seg{display:flex;gap:22px}
+.seg button{all:unset;cursor:pointer;display:flex;flex-direction:column-reverse;gap:3px;min-width:44px;padding:4px 0 8px;border-bottom:3px solid transparent;font:600 12.5px/1.2 var(--text);color:var(--mute);transition:color .2s,border-color .2s}
+.seg b{font:800 21px/1 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .seg button:focus-visible,.foot a:focus-visible{outline:2px solid var(--star);outline-offset:2px}
-.seg button[aria-pressed=true]{background:var(--ink);color:var(--on-ink)}
+.seg button[aria-pressed=true]{color:var(--ink);border-bottom-color:var(--star)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px 12px}
 @media(max-width:560px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 8px}}
 .card .art{all:unset;cursor:pointer;display:block;position:relative;aspect-ratio:63/88;border-radius:6px;overflow:hidden;background:#1c2033;box-shadow:0 6px 16px rgba(3,4,12,.38)}
@@ -143,6 +144,7 @@ h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margi
   const cards = d.cards || [];
   const filters = kind === 'set' ? [['all', 'All'], ['have', 'Have'], ['need', 'Need']] : null;
   let f = 'all';
+  const inFilter = (c, k) => k === 'all' || (k === 'have') === (c.v || []).some(v => v[1] > 0);
   const tile = c => {
     const owned = (c.v || []).filter(v => v[1] > 0), have = owned.length > 0, full = kind === 'set' && owned.length === (c.v || []).length && have;
     const top = Math.max(0, ...(c.v || []).map(v => v[2] || 0)), q = owned.reduce((a, v) => a + v[1], 0);
@@ -152,7 +154,7 @@ h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margi
       ${kind === 'want' && c.t != null ? `<div class="target">Looking under ${aud(c.t)}</div>` : ''}</div>`;
   };
   const draw = () => {
-    const list = cards.filter(c => f === 'all' || (f === 'have') === (c.v || []).some(v => v[1] > 0));
+    const list = cards.filter(c => inFilter(c, f));
     document.getElementById('grid').innerHTML = list.length ? list.map(tile).join('') : '<div class="empty" style="grid-column:1/-1">Nothing here.</div>';
     document.querySelectorAll('[data-f]').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === f));
   };
@@ -172,7 +174,7 @@ h1{font:800 clamp(30px,8vw,44px)/1.02 var(--display);letter-spacing:-.03em;margi
       <p class="sub">${kind === 'set' && d.set?.serie ? esc(d.set.serie) + ' · ' : ''}${updated ? 'Updated ' + esc(updated) : ''}</p>
       <div class="stats">${stats}</div>
     </section>
-    <div class="tools"><h2>${kind === 'want' ? 'Wanted' : kind === 'set' ? 'Cards' : 'Most valuable first'}</h2>${filters ? `<div class="seg">${filters.map(([k, l]) => `<button data-f="${k}">${l}</button>`).join('')}</div>` : ''}</div>
+    <div class="tools"><h2>${kind === 'want' ? 'Wanted' : kind === 'set' ? 'Cards' : 'Most valuable first'}</h2>${filters ? `<div class="seg">${filters.map(([k, l]) => `<button data-f="${k}">${l}<b>${cards.filter(c => inFilter(c, k)).length}</b></button>`).join('')}</div>` : ''}</div>
     <div class="grid" id="grid"></div>
     <p class="foot">Prices are US market prices converted to AUD, as a guide.<br>Shared with <a href="./">Master Binder</a>, a Pokémon TCG collection tracker.</p>
     <dialog class="look" id="look" aria-label="Card"></dialog>`;

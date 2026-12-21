@@ -6,7 +6,7 @@ The app is your own padded binder, not a dashboard. Every visual choice comes fr
 - Stitching: dashed seams (--stitch) mark empty slots, empty states and binder pages.
 - Index tabs: section headings sit on a rule like the tabs of a binder divider.
 - Holo foil means one thing: you own it (ticked versions, progress, finished sets).
-- Star yellow, the small star on the icon, means one thing: you can do this (primary buttons, focus). What is selected is solid cream (filters, chips, toggles).
+- Star yellow, the small star on the icon, means one thing: you can do this (primary buttons, focus). Big tabs (Sets/Pokémon, All/Need/Done) are type with a star underline. Small switches and chips use a raised navy pocket, the same one as the bottom menu.
 - Labels: Spline Sans Mono for card numbers, counts and version codes, like a collector's label.
 Type: Bricolage Grotesque for titles and big figures, Instrument Sans for reading, Spline Sans Mono for labels.
 Shape: soft-squared everywhere (labels and pockets), circles only for dots. Phone first, a side rail from 1000 px.
@@ -25,8 +25,8 @@ Shape: soft-squared everywhere (labels and pockets), circles only for dots. Phon
   /* meaning */
   --star:#ffd54a;--star-hi:#ffe27e;--on-star:#1c1604;--star-soft:rgba(255,213,74,.12);--star-line:rgba(255,213,74,.42);
   --focus:var(--star);
-  /* selected option (filters, chips, toggles): solid cream. Yellow is kept for things you can do */
-  --sel-bg:#f3eee1;--sel-line:#f3eee1;--sel-ink:var(--on-ink);--sel-glow:0 2px 8px rgba(3,4,12,.4);
+  /* selected option (filters, chips, toggles): a raised navy pocket with bright text, as in the bottom menu */
+  --sel-bg:#333a5c;--sel-line:rgba(196,206,255,.24);--sel-ink:var(--ink);--sel-glow:0 2px 8px rgba(3,4,12,.4);
   --up:#62e0a7;--down:#ff9181;--chart:#8fe9ff;
   --foil:linear-gradient(105deg,#ff8fd2 0%,#c7a4ff 27%,#88ebff 52%,#adf6c8 74%,#ffe07a 100%);
   --foil-soft:linear-gradient(105deg,rgba(255,143,210,.16),rgba(136,235,255,.12) 52%,rgba(255,224,122,.14));
@@ -149,15 +149,13 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .bar i{display:block;height:100%;background:var(--foil);border-radius:4px;transition:width .5s var(--ease)}
 .delta{font-weight:600;font-size:13.5px;font-variant-numeric:tabular-nums}.delta.up{color:var(--up)}.delta.down{color:var(--down)}.delta.flat{color:var(--mute)}
 
-/* ---------- segmented controls and chips: the selected option is a solid cream pocket, so it never looks like a yellow button ---------- */
-.fseg,.pc-ranges,.pc-vtabs,.viewseg{position:relative;isolation:isolate;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:3px;border-radius:var(--r);background:var(--s1);border:1px solid var(--line);box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+/* ---------- segmented controls and chips: the selected option sits in a raised navy pocket, like the bottom menu ---------- */
+.fseg,.pc-ranges,.pc-vtabs,.viewseg{position:relative;isolation:isolate;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding:3px;border-radius:var(--r);background:rgba(4,5,12,.42)}
 .fseg button,.pc-ranges button,.pc-vtabs button,.viewseg button{all:unset;box-sizing:border-box;position:relative;z-index:1;cursor:pointer;display:flex;justify-content:center;align-items:center;gap:5px;min-height:38px;padding:0 8px;border-radius:var(--r-sm);font:600 13px var(--text);color:var(--mute);white-space:nowrap;transition:color .2s}
 /* hover only lightens an unselected option, and only with a real pointer (a tap leaves :hover stuck on phones) */
 @media(hover:hover){.fseg button:not([aria-pressed=true]):hover,.pc-ranges button:not([aria-pressed=true]):hover,.pc-vtabs button:not([aria-pressed=true]):hover,.viewseg button:not([aria-pressed=true]):hover{color:var(--ink)}}
 .fseg button:focus-visible,.pc-ranges button:focus-visible,.pc-vtabs button:focus-visible,.viewseg button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .fseg [aria-pressed=true],.pc-ranges [aria-pressed=true],.pc-vtabs [aria-pressed=true],.viewseg [aria-pressed=true]{color:var(--sel-ink);background:var(--sel-bg);box-shadow:inset 0 0 0 1px var(--sel-line)}
-.fseg .cnt{font:500 11px var(--mono);opacity:.75}
-.fseg [aria-pressed=true] .cnt{opacity:.7}
 /* once the sliding pill is in place it draws the highlight instead of the button */
 .has-thumb>[aria-pressed=true],.has-thumb>[aria-selected=true]{background:none!important;box-shadow:none!important}
 .seg-thumb{position:absolute;z-index:0;top:3px;bottom:3px;left:0;border-radius:var(--r-sm);pointer-events:none;background:var(--sel-bg);box-shadow:inset 0 0 0 1px var(--sel-line),var(--sel-glow);transition:transform .3s var(--ease),width .3s var(--ease)}
@@ -167,6 +165,17 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .headtabs a[aria-selected=true]{color:var(--ink)}
 .headtabs a:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:6px}
 @media(hover:hover){.headtabs a:not([aria-selected=true]):hover{color:var(--ink2)}}
+.ftabs{position:relative;isolation:isolate;flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.ftabs button{all:unset;box-sizing:border-box;position:relative;z-index:1;cursor:pointer;display:flex;flex-direction:column-reverse;align-items:flex-start;gap:3px;min-height:52px;padding:4px 0 10px;color:var(--dim);transition:color .2s}
+.ftabs .cnt{min-height:1em;font:800 21px/1 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.ftabs .lb{font:600 12.5px/1.2 var(--text)}
+.ftabs [aria-pressed=true]{color:var(--ink)}
+.tools:has(.find:placeholder-shown) .ftabs [data-f=done][aria-pressed=true] .cnt{color:transparent;background:var(--foil);-webkit-background-clip:text;background-clip:text}
+.tools:has(.find:not(:placeholder-shown)) .ftabs [aria-pressed=true]{color:var(--dim)}.tools:has(.find:not(:placeholder-shown)) .ftabs .seg-thumb{opacity:0} /* a search looks through every card, so no filter is on */
+.ftabs button:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}
+@media(hover:hover){.ftabs button:not([aria-pressed=true]):hover{color:var(--ink2)}}
+.ftabs::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1px;background:var(--line2)}
+.ftabs .seg-thumb{z-index:2;top:auto;bottom:-1px;height:3px;border-radius:3px;background:linear-gradient(var(--star),var(--star)) 0/calc(100% - 14px) 100% no-repeat;box-shadow:none}
 .headtabs .seg-thumb{top:auto;bottom:-2px;height:3px;border-radius:3px;background:var(--star);box-shadow:0 0 12px rgba(255,213,74,.35)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -330,7 +339,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .shero .back:active,.shero .binderbtn:active{transform:scale(.96)}
 .shero .binderbtn svg{width:18px;height:18px}
 .shero .followbtn{padding:0 16px}
-.shero .followbtn[aria-pressed=true]{background:linear-gradient(var(--sel-bg),var(--sel-bg)),rgba(21,24,40,.9);color:var(--sel-ink);border-color:var(--sel-line)}
+.shero .followbtn[aria-pressed=true]{background:rgba(21,24,40,.72);color:var(--sel-ink);border-color:var(--sel-line)}
 .shero .slogo{max-height:40px;max-width:140px;object-fit:contain;margin-bottom:12px;filter:drop-shadow(0 3px 8px rgba(0,0,0,.5));align-self:flex-start}
 .shero .title{font-size:clamp(30px,8.4vw,46px)}
 .shero .sub{color:var(--ink2);font-size:12.5px;margin:0 0 4px}
@@ -380,13 +389,13 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .tools{position:sticky;top:0;z-index:20;margin:14px calc(var(--g) * -1) 0;padding:calc(8px + var(--sat)) var(--g) 10px;background:rgba(13,15,26,.9);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid transparent;transition:border-color .2s,box-shadow .2s}
 .tools.stuck{border-bottom-color:var(--line2);box-shadow:0 10px 24px -12px rgba(3,4,12,.7)}
 .toolrow{display:flex;gap:8px;align-items:center}
-.toolrow .fseg{flex:1}
 .toolrow .findwrap{flex:1;min-width:0}
 .findrow{display:none;margin-top:8px}
 .tools.finding .findrow{display:block}
-.fseg button{min-height:38px}
 .listbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0 14px}
-.listbar .small{font-family:var(--mono);font-size:12px}
+.sortby{all:unset;box-sizing:border-box;field-sizing:content;min-height:40px;max-width:60vw;cursor:pointer;color:var(--ink2);font:600 14px/40px var(--text);background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 10px) 52%,calc(100% - 5px) 52%;background-size:5px 5px;background-repeat:no-repeat;padding-right:24px!important}
+.sortby:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}
+.listbar .small{margin-left:auto;font-variant-numeric:tabular-nums}
 .listbar .ctl{display:flex;gap:6px}
 .listbar .iconbtn{width:40px;height:40px;background:transparent;border-color:transparent;box-shadow:none;color:var(--mute)}
 .listbar .iconbtn:hover{background:var(--s2);color:var(--ink)}
@@ -862,7 +871,7 @@ main:has(.book){container-type:inline-size}
 @keyframes fxdrift{from{transform:translate(-14%,-10%)}to{transform:translate(14%,10%)}}
 .vsee{display:flex;justify-content:center;margin-top:12px}
 .vsee .pc-vtabs{max-width:100%;overflow-x:auto;scrollbar-width:none}
-.vsee .pc-vtabs button{min-height:36px;padding:0 14px}
+.vsee .pc-vtabs button{min-height:36px;padding:0 14px;font:600 13px var(--text)}
 .finnote{text-align:center;margin:8px 0 0}
 
 /* ---------- search and scanning ---------- */
@@ -891,8 +900,8 @@ main:has(.book){container-type:inline-size}
 .shero .sub{margin:6px 0 0}
 .toolrow{flex-wrap:wrap}
 .findrow{flex:1 0 100%}
-.tools.finding:not(:has(.fseg)) .findrow{margin-top:0}
-@media(min-width:760px){.toolrow{flex-wrap:nowrap}.tools .findrow{display:block;flex:0 1 300px;margin:0}}
+.tools.finding:not(:has(.ftabs)) .findrow{margin-top:0}
+@media(min-width:760px){.ftabs{flex:0 1 460px}.toolrow{flex-wrap:nowrap;justify-content:space-between}.tools .findrow{display:block;flex:0 1 300px;margin:0}}
 .cs-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .cs-acts+.monlinks{margin-top:8px}
 /* loading skeleton */
@@ -900,7 +909,7 @@ main:has(.book){container-type:inline-size}
 .sk{border-radius:var(--r-sm);background:var(--s1);--shine:var(--s2)}
 .sk-c{border:1.5px dashed var(--line2)}
 .sk-t{height:34px;width:62%}.sk-s{height:14px;width:44%;margin-top:10px}
-.sk-m{height:112px;margin-top:22px;border-radius:var(--r-lg)}.sk-f{height:46px;margin:24px 0 22px;border-radius:var(--r)}
+.sk-m{height:112px;margin-top:22px;border-radius:var(--r-lg)}.sk-f{height:52px;margin:24px 0 22px;border-radius:var(--r-sm)}
 .sk-c{aspect-ratio:63/88;border-radius:6px}.sk-l{height:12px;width:70%;margin-top:9px}.sk-p{height:28px;width:60%;margin-top:9px;border-radius:8px}
 
 /* the scanner: the camera fills the screen, the answer slides up over it */
@@ -999,7 +1008,7 @@ body:has(.scan) .toast{bottom:auto;top:calc(72px + var(--sat))}
 .srl input.sv::-webkit-inner-spin-button{display:none}
 .sw{position:relative;width:46px;height:28px;border-radius:99px;background:var(--s3);box-shadow:inset 0 0 0 1px var(--line2);transition:background-color .2s}
 .sw::after{content:"";position:absolute;left:4px;top:4px;width:20px;height:20px;border-radius:50%;background:var(--mute);transition:transform .25s var(--drop),background-color .2s}
-[aria-checked=true]>.sw{background:var(--sel-bg)}[aria-checked=true]>.sw::after{transform:translateX(18px);background:var(--sel-ink)}
+[aria-checked=true]>.sw{background:var(--ink)}[aria-checked=true]>.sw::after{transform:translateX(18px);background:var(--on-ink)}
 .sgn{margin:10px 4px 0}
 .sfoot{margin:34px 0 8px;text-align:center;line-height:1.6;color:var(--dim)}.sfoot img{display:block;margin:0 auto 8px}
 #impres:not(:empty){margin-top:16px}
