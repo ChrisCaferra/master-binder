@@ -961,7 +961,7 @@ body:has(.scan) .toast{bottom:auto;top:calc(72px + var(--sat))}
 
 /* ---------- settings: rows grouped by what they're for, each showing how it's set now ---------- */
 .scloud{position:relative;isolation:isolate;overflow:hidden;padding:20px;border-radius:var(--r-lg);background:var(--s2) var(--gloss);box-shadow:var(--rim),inset 0 0 0 1px var(--line2)}
-.scloud-wash{position:absolute;z-index:-1;left:-20%;top:-60%;width:140%;height:220%;object-fit:cover;filter:blur(42px) saturate(1.8) brightness(.42);opacity:.85}
+.scloud-wash{position:absolute;z-index:-1;right:-25%;top:-70%;width:90%;height:170%;object-fit:cover;filter:blur(44px) saturate(1.1) brightness(.6);opacity:.38}
 .scloud h2{font:800 23px/1.12 var(--display);letter-spacing:-.02em;margin:10px 0 6px;text-wrap:balance}
 .scloud p{margin:0 0 14px;color:var(--ink2)}
 .scloud #cloudmsg{margin:10px 0 0}.scloud #cloudmsg:empty{display:none}
