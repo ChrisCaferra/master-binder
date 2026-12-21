@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v31'; // keep in step with the cache name in sw.js
+const BUILD = 'v32'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -1962,9 +1962,9 @@ async function getOcr(onProg) {
   return ocrWorker;
 }
 // cut a strip out of the card, enlarge it and boost contrast so small print reads better
-function strip(src, sx, sy, sw, sh, scale = 2.2) {
+function strip(src, sx, sy, sw, sh, scale = 2.2, look = 'grayscale(1) contrast(1.6) brightness(1.05)') {
   const c = document.createElement('canvas'); c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
-  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.filter = 'grayscale(1) contrast(1.6) brightness(1.05)';
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.filter = look;
   g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height); return c;
 }
 const levenshtein = (a, b) => { const m = a.length, n = b.length; if (!m) return n; if (!n) return m; let p = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const q = [i]; for (let j = 1; j <= n; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[n]; };
@@ -1986,7 +1986,49 @@ function parseNumber(text) {
   return null;
 }
 const cleanName = t => String(t || '').split('\n').map(l => l.replace(/\b(HP|BASIC|STAGE ?\d|EVOLVES FROM.*|V?MAX|TRAINER|SUPPORTER|ITEM|ENERGY)\b/gi, ' ').replace(/[^A-Za-zÀ-ÿ'’ .&-]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(w => w.length >= 2).join(' ')).filter(l => l.length >= 3).sort((a, b) => b.length - a.length)[0] || '';
-async function findScanned(nameText, numInfo, allText) {
+// the Pokémon the camera most likely read, allowing for a smudged letter or two ("Charlzard")
+function dexGuess(text) {
+  const seen = normName(String(text || '').replace(/v?olves.*/gi, ' ')).split(' ').filter(w => w.length >= 4).flatMap(w => w.length > 5 ? [w, w.slice(1)] : [w]); let best = null, off = .26;
+  for (const name of dexNames || []) { const w = normName(name); if (w.length < 4) continue;
+    // a longer word may be the name run together with what follows it ("RayquazaVMAX")
+    for (const t of seen) { if (t.length < w.length - 1) continue; const e = (levenshtein(t.length > w.length + 1 ? t.slice(0, w.length) : t, w) + (t.length > w.length + 1 ? .3 : 0)) / w.length; if (e < off) { off = e; best = name; } } }
+  return best;
+}
+// how alike two pictures are (0 to 1), from a thumbnail of each. Brightness and tint cancel out, so shop lighting doesn't matter
+const LOOK_W = 16, LOOK_H = 22;
+function lookOf(src, sx, sy, sw, sh) {
+  const c = document.createElement('canvas'); c.width = LOOK_W; c.height = LOOK_H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(src, sx, sy, sw, sh, 0, 0, LOOK_W, LOOK_H);
+  const px = g.getImageData(0, 0, LOOK_W, LOOK_H).data, n = LOOK_W * LOOK_H, out = new Float32Array(n * 3);
+  for (let ch = 0; ch < 3; ch++) { let m = 0, v = 0; for (let i = 0; i < n; i++) m += px[i * 4 + ch]; m /= n; for (let i = 0; i < n; i++) { const d = px[i * 4 + ch] - m; out[ch * n + i] = d; v += d * d; } v = Math.sqrt(v) || 1; for (let i = 0; i < n; i++) out[ch * n + i] /= v; }
+  return out;
+}
+const lookAlike = (a, b) => { let t = 0; for (let i = 0; i < a.length; i++) t += a[i] * b[i]; return Math.max(0, t / 3); };
+// the card rarely sits exactly in the frame, so compare a few nearby crops
+function looksOf(canvas) {
+  const W = canvas.width, H = canvas.height, out = [], half = document.createElement('canvas');
+  half.width = 160; half.height = Math.round(160 * H / W); half.getContext('2d').drawImage(canvas, 0, 0, half.width, half.height);
+  for (const z of [.82, .88, .94, 1]) for (const dx of [-.03, 0, .03]) for (const dy of [-.03, 0, .03]) { const w = half.width * z, h = half.height * z; out.push(lookOf(half, (half.width - w) / 2 + dx * half.width, (half.height - h) / 2 + dy * half.height, w, h)); }
+  return out;
+}
+// put the candidate whose picture matches the photo first
+async function rankByLook(list, canvas) {
+  if (!list.length) return list;
+  const looks = looksOf(canvas);
+  // in small batches, likeliest first: once one plainly matches there's no need to spend data on the rest
+  for (let i = 0; i < list.length && !list.some(c => c.look > .75); i += 24) await pool(list.slice(i, i + 24), 8, async c => {
+    if (!c.image) return;
+    // its own address, so the offline copy saved for display (which can't be read back) isn't used
+    const img = new Image(); img.crossOrigin = 'anonymous'; img.src = imgUrl(c.image, 'low') + '?look';
+    const late = new Promise((_, no) => setTimeout(no, 5000));
+    try { await Promise.race([img.decode(), late]); const l = lookOf(img, 0, 0, img.naturalWidth, img.naturalHeight); c.look = Math.max(...looks.map(x => lookAlike(x, l))); } catch {}
+  });
+  for (const c of list) c.score += 2 * (c.look || 0);
+  list.sort((a, b) => b.score - a.score || b.o - a.o);
+  // neither the text nor the picture agrees: better to say so than show a stranger
+  return list[0].look < .4 && list[0].score < 1.6 ? [] : list;
+}
+async function findScanned(nameText, numInfo, allText, canvas) {
   const idx = await setIndex(); const out = new Map();
   const add = (c, sid, why) => { const si = idx[sid]; if (!si || out.has(c.id)) return; out.set(c.id, { ...c, setId: sid, setName: si.name, o: si.o, why }); };
   const want = numInfo ? normNum(numInfo.num) : null;
@@ -1997,17 +2039,20 @@ async function findScanned(nameText, numInfo, allText) {
     await pool(sets, 6, async sid => { const set = await getSet(sid); const c = set.cards.find(x => normNum(x.localId) === want); if (c) add(c, sid, 'number'); });
   }
   // 2. the name the camera read, narrowed by number when there is one
-  const name = cleanName(nameText);
+  await getDex();
+  const guess = dexGuess(nameText), name = guess || cleanName(nameText);
   const words = normName(name).split(' ').filter(w => w.length >= 3);
   for (const q of [words.slice(0, 2).join(' '), words[0]].filter(Boolean)) {
     if (out.size >= 1 && !numInfo) break;
     const res = await cached('search:' + q, `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
-    for (const c of res || []) if (!want || normNum(c.localId) === want) add(c, cardSetId(c), 'name');
+    // with a photo to compare, a misread number can't hide the right card
+    for (const c of res || []) if (!want || canvas || normNum(c.localId) === want) add(c, cardSetId(c), 'name');
     if (res?.length) break;
   }
-  const text = (nameText || '') + ' ' + (allText || '');
-  return [...out.values()].map(c => ({ ...c, score: nameScore(c.name, text) + (c.why === 'number' && want ? 0.5 : 0) + (want && normNum(c.localId) === want ? 0.5 : 0) }))
-    .sort((a, b) => b.score - a.score || b.o - a.o).slice(0, 24);
+  const text = (nameText || '') + ' ' + (guess || '') + ' ' + (allText || '');
+  const list = [...out.values()].map(c => ({ ...c, score: nameScore(c.name, text) + (c.why === 'number' && want ? 0.5 : 0) + (want && normNum(c.localId) === want ? 0.5 : 0) }))
+    .sort((a, b) => b.score - a.score || b.o - a.o);
+  return (canvas ? await rankByLook(list.slice(0, 150), canvas) : list).slice(0, 24);
 }
 async function readCard(canvas, onProg) {
   const w = await getOcr(onProg);
@@ -2015,54 +2060,98 @@ async function readCard(canvas, onProg) {
   onProg && onProg('reading the card', 1);
   // generous strips, so a card that isn't lined up exactly with the frame still reads
   const top = await w.recognize(strip(canvas, 0, 0, W * 0.82, H * 0.16));
+  let name = top.data.text; await getDex();
+  // names printed over artwork are the hard ones: look again at just the name, a few different ways
+  for (const look of ['grayscale(1) contrast(2.6) brightness(.8)', 'grayscale(1) invert(1) contrast(2.4)', 'grayscale(1) contrast(3) brightness(1.5)', 'none']) {
+    if (dexGuess(name)) break;
+    name += '\n' + (await w.recognize(strip(canvas, W * 0.12, H * 0.025, W * 0.62, H * 0.085, 2, look))).data.text;
+  }
   const bot = await w.recognize(strip(canvas, 0, H * 0.82, W, H * 0.18, 2.4));
-  return { name: top.data.text, bottom: bot.data.text };
+  let bottom = bot.data.text;
+  // the number is tiny: if it didn't read, look closer at each corner
+  for (const x of [0, W * 0.5]) if (!parseNumber(bottom)) bottom += '\n' + (await w.recognize(strip(canvas, x, H * 0.87, W * 0.5, H * 0.12, 4))).data.text;
+  return { name, bottom };
 }
+// the scanner fills the screen: point, tap, and the card comes back with its price, ready for the next one
+let scanner = null;
 function openScanner() {
-  openSheet(`<div class="scan">
-    <h2 id="sheet-title">Scan a card</h2>
-    <p class="small">Fill the frame with the card, flat and out of its sleeve if you can. Good light helps, so step away from glare.</p>
-    <div class="scanview" id="scanview"><video id="scanvid" playsinline muted autoplay></video><div class="scanframe" aria-hidden="true"><i></i></div><p class="scanmsg" id="scanmsg">Starting camera…</p></div>
-    <div class="scanbtns"><button class="shutter" id="shutter" aria-label="Scan this card" disabled></button></div>
-    <p class="small center">No camera? <label class="linkbtn">Choose a photo<input type="file" id="scanfile" accept="image/*" hidden></label></p>
-    <div id="scanres"></div></div>`, () => { stream?.getTracks().forEach(t => t.stop()); });
-  let stream = null; const vid = $('#scanvid'), msg = $('#scanmsg');
-  getOcr().catch(() => {}); // start loading the reader while the camera opens
-  (async () => {
+  if (scanner) return;
+  const el = document.createElement('div'); el.className = 'scan'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Scan a card');
+  el.innerHTML = `<div class="scanview"><video playsinline muted autoplay></video><div class="scanframe" aria-hidden="true"><i><canvas hidden></canvas><b></b></i></div></div>
+    <div class="scan-top"><button class="iconbtn" data-x aria-label="Close the scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <p class="scanmsg" role="status">Starting camera…</p>
+      <button class="iconbtn" data-torch aria-pressed="false" aria-label="Light" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5.5 13.5H11L10 21l7.5-10.5H12z"/></svg></button></div>
+    <div class="scan-bar"><label class="scan-side" tabindex="0" role="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3.5 2.5L16 12l4.5 4"/></svg>Photo<input type="file" accept="image/*" hidden></label>
+      <button class="shutter" aria-label="Scan this card" disabled></button>
+      <button class="scan-side" data-type><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14h8"/></svg>Type it</button></div>
+    <section class="scan-res" aria-live="polite" hidden></section>`;
+  sheet.before(el); document.body.style.overflow = 'hidden';
+  const $s = q => el.querySelector(q), vid = $s('video'), msg = $s('.scanmsg'), res = $s('.scan-res'), shot = $s('.scanframe canvas'), shutter = $s('.shutter');
+  let stream = null, turn = 0, list = [], fx = null, read = { name: '', no: '' };
+  const say = t => { msg.textContent = t; };
+  const stop = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; vid.srcObject = null; shutter.disabled = true; };
+  const start = async () => {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-      if (sheet.hidden) { stream.getTracks().forEach(t => t.stop()); return; }
-      vid.srcObject = stream; await vid.play().catch(() => {});
-      msg.textContent = 'Line the card up with the frame'; $('#shutter').disabled = false;
-    } catch (e) { msg.textContent = 'Camera unavailable. Allow camera access, or choose a photo below.'; }
-  })();
-  const run = async canvas => {
-    const res = $('#scanres'); $('#shutter').disabled = true;
-    res.innerHTML = '<p class="loading" id="scanprog" style="padding:20px 0">Reading the card…</p>';
-    try {
-      const r = await readCard(canvas, (s, p) => { const el = $('#scanprog'); if (el) el.textContent = /load|init/i.test(s) ? `Getting the text reader ready${p ? ' ' + Math.round(p * 100) + '%' : ''}… (first scan only)` : 'Reading the card…'; });
-      const num = parseNumber(r.bottom) || parseNumber(r.name);
-      const name = cleanName(r.name);
-      const list = await findScanned(name, num, r.bottom);
-      if (sheet.hidden) return;
-      res.innerHTML = `<div class="scanread"><span>Read <b>${esc(name || '–')}</b>${num ? ` · <b>${esc(num.num)}${num.total ? '/' + esc(num.total) : ''}</b>` : ''}</span><button class="linkbtn" id="scanedit">Fix</button></div>
-        <form class="scanfix" id="scanfix" hidden><input class="field nosrch" name="n" value="${esc(name)}" placeholder="Card name" aria-label="Card name"><input class="field nosrch" name="no" value="${esc(num ? num.num + (num.total ? '/' + num.total : '') : '')}" placeholder="Number, e.g. 58/102" aria-label="Card number" inputmode="text"><button class="btn pri">Search</button></form>
-        ${list.length ? `<p class="small">${list[0].score >= 1.4 ? 'Best match first. Tap your card to see its price.' : 'Tap the one that matches your card.'}</p><div class="grid v3 scangrid">${list.map((c, i) => `<div class="tile ${S.cards[c.id] ? 'some' : 'none'} ${i === 0 && c.score >= 1.4 ? 'best' : ''}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.setName)}">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn">${esc(c.setName)}</div></div>`).join('')}</div>`
-          : `<div class="empty">Couldn't match that card. Tap <b>Fix</b> to type the name or number, or try again closer up with less glare.</div>`}`;
-      res.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      $('#scanedit').onclick = () => { $('#scanfix').hidden = !$('#scanfix').hidden; };
-      $('#scanfix').onsubmit = async e => { e.preventDefault(); const f = e.target; const n2 = parseNumber(f.no.value.replace(/\s/g, '')) || (f.no.value.trim() ? { num: f.no.value.trim() } : null);
-        res.querySelector('.scangrid, .empty')?.replaceWith(Object.assign(document.createElement('p'), { className: 'loading', textContent: 'Searching…' }));
-        const l2 = await findScanned(f.n.value, n2, ''); const tmp = document.createElement('div');
-        tmp.innerHTML = l2.length ? `<div class="grid v3 scangrid">${l2.map(c => `<div class="tile ${S.cards[c.id] ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">#${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span></div><div class="sn">${esc(c.setName)}</div></div>`).join('')}</div>` : '<div class="empty">No cards match that.</div>';
-        res.querySelector('.loading')?.replaceWith(tmp.firstElementChild); };
-    } catch (e) { res.innerHTML = `<div class="empty">Couldn't read that: ${esc(e.message)}. Try again.</div>`; }
-    $('#shutter') && ($('#shutter').disabled = !stream);
+      const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+      if (!scanner || document.hidden || stream) { st.getTracks().forEach(t => t.stop()); return; }
+      stream = st; vid.srcObject = st; await vid.play().catch(() => {});
+      const torch = !!st.getVideoTracks()[0]?.getCapabilities?.().torch; $s('[data-torch]').hidden = !torch; $s('[data-torch]').setAttribute('aria-pressed', 'false');
+      shutter.disabled = false; el.classList.remove('nocam'); if (!el.dataset.state) say('Line the card up with the frame');
+    } catch { if (scanner) { el.classList.add('nocam'); if (!el.dataset.state) say('No camera. Choose a photo or type the card in.'); } }
   };
-  $('#shutter').onclick = () => {
+  // back to a live camera, ready for the next card
+  const ready = () => { turn++; delete el.dataset.state; res.hidden = true; res.innerHTML = ''; shot.hidden = true; shutter.disabled = !stream; say(stream ? 'Line the card up with the frame' : 'No camera. Choose a photo or type the card in.'); };
+  const fixForm = open => `<form class="scanfix" ${open ? '' : 'hidden'}><input class="field nosrch" name="n" value="${esc(read.name)}" placeholder="Card name" aria-label="Card name" autocomplete="off"><input class="field nosrch" name="no" value="${esc(read.no)}" placeholder="Number, e.g. 58/102" aria-label="Card number" autocomplete="off"><button class="btn pri">Find it</button></form>`;
+  const panel = html => { el.dataset.state = 'done'; res.innerHTML = html; res.hidden = false; res.scrollTop = 0; };
+  const typeIt = () => { turn++; list = []; say('Type what you can read'); panel(`<h2>Find it by hand</h2><p class="small">The number is in a bottom corner. The name alone works too.</p>${fixForm(true)}<div class="scan-acts"><button class="btn" data-next>Back to the camera</button></div>`); if (matchMedia('(hover:hover)').matches) res.querySelector('input').focus(); };
+  // the match, big enough to check against the card in your hand, with what each version is worth
+  const show = async k => {
+    const c = list[k], my = ++turn, owned = () => Object.values(S.cards[c.id] || {}).reduce((a, q) => a + q, 0), sure = k === 0 && (c.look == null ? c.score >= 1.4 : c.look > .6 || c.score >= 2.6);
+    say(sure ? 'Found it' : 'Is this the one?');
+    panel(`<div class="scan-hit"><button class="scan-card" data-open aria-label="${esc(c.name)}, details">${artImg(c.image, 'high')}<span class="noimg">${esc(c.name)}</span></button>
+        <div class="scan-info"><h2>${esc(c.name)}</h2><p class="small">${esc(c.setName)} · <span class="num">${esc(c.localId)}</span></p><div class="scan-prices"><p class="small">Getting prices…</p></div></div></div>
+      <div class="scan-acts"><button class="btn pri" data-next>Scan next</button><button class="btn" data-open>Details</button></div>
+      ${list.length > 1 ? `<p class="small scan-or">${sure ? 'Not it? Other matches' : 'Tap the one in your hand'}</p><div class="strip">${list.map((x, i) => `<button class="rc-card" data-k="${i}" aria-pressed="${i === k}" aria-label="${esc(x.name)}, ${esc(x.setName)} ${esc(x.localId)}">${artImg(x.image)}<span class="noimg">${esc(x.name)}</span></button>`).join('')}</div>` : ''}
+      <button class="linkbtn" data-fix>Wrong card? Type it in</button>${fixForm(false)}`);
+    const strip = res.querySelector('.strip'), on = strip?.querySelector('[aria-pressed=true]'); if (on) strip.scrollLeft = on.offsetLeft - 24;
+    fx ||= await getFx(); const d = await getCard(c.id).catch(() => null);
+    if (my !== turn || !scanner) return;
+    sawCard(c.id, d);
+    const draw = () => {
+      const vs = d ? variantsFor(c.id, d, c.setId).map(v => ({ v, pr: priceFor(c.id, v.key, d, fx) })) : [], n = owned();
+      res.querySelector('.scan-prices').innerHTML = (vs.length ? vs.map(({ v, pr }) => { const q = qty(c.id, v.key); return `<div><span>${esc(v.label)}${q ? ` <span class="ownpill">${q > 1 ? '×' + q : 'Owned'}</span>` : ''}</span><b class="num">${pr ? aud(pr.aud) : '–'}</b><button data-add="${esc(v.key)}" aria-label="Add ${esc(v.label)} to ${esc(S.colls[collUI.adding]?.name || 'your binder')}">+</button></div>`; }).join('') : '<p class="small">Prices didn\'t load. Open Details to try again.</p>')
+        + (vs.length && !n ? '<p class="small">Not in your binder yet</p>' : '');
+    };
+    draw(); scanner.redraw = () => { if (my === turn && !res.hidden) draw(); };
+    scanner.add = key => { const label = variantsFor(c.id, d, c.setId).find(v => v.key === key)?.label || '', col = collUI.adding && S.colls[collUI.adding] ? collUI.adding : null;
+      // filling a collection? the copy goes there, not into the set
+      const have = () => col ? collQty(col, c.id, key) : qty(c.id, key), put = n => col ? setCollQty(col, c.id, key, n, { name: d.name, img: d.image, set: d.set?.name, no: d.localId }) : setQty(c.id, key, n);
+      put(have() + 1); if (navigator.vibrate) navigator.vibrate(10); draw();
+      toast(`${c.name} ${label} added${col ? ' to ' + S.colls[col].name : ''}`, () => { put(Math.max(0, have() - 1)); scanner?.redraw?.(); }); };
+  };
+  const found = l => { list = l; if (l.length) return show(0);
+    say('No match'); panel(`<h2>Couldn't match that one</h2><p class="small">${read.name || read.no ? `Read “${esc([read.name, read.no].filter(Boolean).join(' '))}”. Fix it below, or try` : 'Try'} again a little closer, flat and away from glare.</p>${fixForm(true)}<div class="scan-acts"><button class="btn" data-next>Try again</button></div>`); };
+  const run = async canvas => {
+    const my = ++turn; shutter.disabled = true; res.hidden = true; el.dataset.state = 'busy';
+    shot.width = canvas.width; shot.height = canvas.height; shot.getContext('2d').drawImage(canvas, 0, 0); shot.hidden = false; say('Reading the card…');
+    try {
+      const r = await readCard(canvas, (s, p) => { if (my === turn) say(/load|init/i.test(s) ? `Getting ready${p ? ' ' + Math.round(p * 100) + '%' : ''}, first scan only` : 'Reading the card…'); });
+      if (my !== turn || !scanner) return;
+      const num = parseNumber(r.bottom) || parseNumber(r.name); read = { name: cleanName(r.name), no: num ? num.num + (num.total ? '/' + num.total : '') : '' };
+      say('Finding a match…');
+      const l = await findScanned(r.name, num, r.bottom, canvas);
+      if (my === turn && scanner) found(l);
+    } catch (e) { if (my !== turn || !scanner) return; read = { name: '', no: '' }; found([]); }
+  };
+  const close = () => { if (!scanner) return; scanner = null; turn++; stop(); document.removeEventListener('visibilitychange', seen); if (sheet.hidden) document.body.style.overflow = ''; el.classList.add('out'); setTimeout(() => el.remove(), 220); $('#scan')?.focus({ preventScroll: true }); };
+  // never leave the camera on behind a locked screen or another app
+  const seen = () => { if (document.hidden) stop(); else if (!stream) start(); };
+  document.addEventListener('visibilitychange', seen);
+  scanner = { close, back: () => { if (history.state?.scan) history.back(); else close(); }, el };
+  shutter.onclick = () => {
     if (!vid.videoWidth) return;
     // map the on-screen frame onto the video picture (the video fills its box, cropped like object-fit: cover)
-    const box = $('#scanview').getBoundingClientRect(), fr = $('.scanframe i').getBoundingClientRect();
+    const box = $s('.scanview').getBoundingClientRect(), fr = $s('.scanframe i').getBoundingClientRect();
     const k = Math.max(box.width / vid.videoWidth, box.height / vid.videoHeight);
     const ox = (vid.videoWidth * k - box.width) / 2, oy = (vid.videoHeight * k - box.height) / 2;
     const mx = fr.width * 0.06, my = fr.height * 0.04; // a little extra around the frame
@@ -2073,17 +2162,45 @@ function openScanner() {
     if (navigator.vibrate) navigator.vibrate(10);
     run(c);
   };
-  $('#scanfile').onchange = async e => {
-    const f = e.target.files?.[0]; if (!f) return;
-    const img = await createImageBitmap(f); const c = document.createElement('canvas');
+  $s('input[type=file]').onchange = async e => {
+    const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
+    const img = await createImageBitmap(f).catch(() => null); if (!img || !scanner) { say('That photo didn\'t open. Try another.'); return; }
     // a photo is assumed to be mostly card; trim to the card's shape around the centre
+    const c = document.createElement('canvas');
     let w = img.width, h = img.height; if (w / h > 63 / 88) w = h * 63 / 88; else h = w * 88 / 63;
     c.width = Math.round(w); c.height = Math.round(h);
     c.getContext('2d').drawImage(img, (img.width - w) / 2, (img.height - h) / 2, w, h, 0, 0, w, h);
     run(c);
   };
-  $('#scanres').addEventListener('click', e => { const b = e.target.closest('.art'); if (b) { stream?.getTracks().forEach(t => t.stop()); openCard(b.dataset.id, null, null, null, () => {}); } });
+  $s('label.scan-side').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $s('input[type=file]').click(); } };
+  el.addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target, my = ++turn, no = f.no.value.trim(); read = { name: f.n.value.trim(), no };
+    if (!read.name && !no) { f.n.focus(); return; }
+    say('Finding a match…'); f.querySelector('button').disabled = true;
+    const l = await findScanned(read.name, parseNumber(no.replace(/\s/g, '')) || (no ? { num: no } : null), '').catch(() => []);
+    if (my === turn && scanner) found(l);
+  });
+  el.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if ('x' in b.dataset) scanner?.back();
+    else if ('next' in b.dataset) ready();
+    else if ('type' in b.dataset) typeIt();
+    else if ('fix' in b.dataset) { const f = res.querySelector('.scanfix'); f.hidden = false; b.remove(); f.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    else if ('open' in b.dataset) openCard(res.querySelector('[data-k][aria-pressed=true]') ? list[+res.querySelector('[data-k][aria-pressed=true]').dataset.k].id : list[0].id, null, null, null, () => { document.body.style.overflow = scanner ? 'hidden' : ''; scanner?.redraw?.(); });
+    else if (b.dataset.add) scanner?.add?.(b.dataset.add);
+    else if (b.dataset.k) show(+b.dataset.k);
+    else if ('torch' in b.dataset) { const on = b.getAttribute('aria-pressed') !== 'true'; stream?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }).then(() => b.setAttribute('aria-pressed', on), () => { b.hidden = true; }); }
+  });
+  try { history.pushState({ ...(history.state || {}), scan: 1 }, ''); } catch {}
+  getOcr().catch(() => {}); // start loading the reader while the camera opens
+  start(); $s('[data-x]').focus({ preventScroll: true });
 }
+addEventListener('popstate', e => { if (scanner && !e.state?.scan) scanner.close(); else if (!scanner && e.state?.scan && !e.state.sheet) history.back(); });
+addEventListener('keydown', e => {
+  if (!scanner || !sheet.hidden) return;
+  if (e.key === 'Escape') scanner.back();
+  if (e.key === 'Tab') { const f = [...scanner.el.querySelectorAll('button:not(:disabled),input:not([type=file]),label')].filter(x => x.offsetParent), i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length]?.focus(); }
+}, true);
 
 /* ---------- CSV import (Collectr) ---------- */
 function parseCSV(text) {
