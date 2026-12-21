@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v29'; // keep in step with the cache name in sw.js
+const BUILD = 'v30'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -589,16 +589,20 @@ const POCKETS = { 4: [2, 2], 9: [3, 3], 12: [4, 3] };
 const binderUI = (() => { try { return Object.assign({ size: 9, mode: 'master' }, JSON.parse(localStorage.getItem('mb-binder') || '{}')); } catch { return { size: 9, mode: 'master' }; } })();
 let binderAt = null; // { id, page }: the binder you have open, so a sync or a closed card brings you back to the same page
 // a set's cover: its own card art as the material, the logo stamped on it, and your best card in the front window
-function binderCover(id, name, logo, sum) {
+function binderCover(id, name, logo, sum, { small, wash } = {}) {
   const src = setLogoSrc(id, logo), art = sum?.top?.[0]?.image, r = sum?.master?.[1] ? sum.master : sum?.base?.[1] ? sum.base : null;
   const p = r ? pct(r[0], r[1]) : 0, done = !!(sum?.master?.[1] && sum.master[0] >= sum.master[1]);
-  return `<span class="cover ${done ? 'done' : ''}">
-    ${art ? `<img class="cv-wash" src="${esc(imgUrl(art, 'low'))}" alt="" onerror="this.remove()">` : ''}
+  return `<span class="cover ${done ? 'done' : ''} ${small ? 'sm' : ''}">
+    ${art || wash ? `<img class="cv-wash" src="${esc(imgUrl(art || wash, 'low'))}" alt="" onerror="this.remove()">` : ''}
     <span class="logo cv-logo">${src ? `<img src="${esc(src)}" alt="" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}<span class="ph" data-name="${esc(name)}" ${src ? 'hidden' : ''}>${esc(name)}</span></span>
     <span class="cv-window">${art ? `<img src="${esc(imgUrl(art, 'high'))}" alt="" onerror="this.remove()">` : ''}</span>
-    <span class="cv-label"><span>${r ? `${r[0]}/${r[1]}` : esc(name)}</span>${r ? `<span class="bar"><i style="width:${p}%"></i></span><span>${done ? 'Complete' : Math.floor(p) + '%'}</span>` : ''}</span>
+    ${small ? '' : `<span class="cv-label"><span>${r ? `${r[0]}/${r[1]}` : esc(name)}</span>${r ? `<span class="bar"><i style="width:${p}%"></i></span><span>${done ? 'Complete' : Math.floor(p) + '%'}</span>` : ''}</span>`}
   </span>`;
 }
+// what goes in each pocket, in order, for the layout you've picked
+const slotsOf = m => binderUI.mode === 'base'
+  ? m.rows.map(r => ({ c: r.c, own: r.ownedAny, tag: r.ownedAny ? r.vrows.filter(v => v.q).map(v => vShort(v)).join(' ') : '', k: r.c.id }))
+  : m.rows.flatMap(r => r.vrows.map(v => ({ c: r.c, own: !!v.q, tag: vShort(v), q: v.q, k: r.c.id + '|' + v.key })));
 async function viewSetBinder(id, tok) {
   const resume = binderAt?.id === id ? binderAt : null, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const sum0 = S.summaries[id], opened = Date.now();
@@ -620,7 +624,7 @@ async function viewSetBinder(id, tok) {
   const el = (cls, html = '') => { const x = document.createElement('div'); x.className = cls; x.innerHTML = html; return x; };
   const step = () => two ? 2 : 1;
   setShape();
-  const board = (name, logo) => { const c = binderCover(id, name, logo, S.summaries[id]); coverEl = el('bk-face bk-cover', c); const w = coverEl.querySelector('.cv-wash'); $('#bk-board').innerHTML = w ? `<img class="cv-wash" src="${esc(w.getAttribute('src'))}" alt="" onerror="this.remove()">` : ''; };
+  const board = (name, logo, wash) => { const c = binderCover(id, name, logo, S.summaries[id], { wash }); coverEl = el('bk-face bk-cover', c); const w = coverEl.querySelector('.cv-wash'); $('#bk-board').innerHTML = w ? `<img class="cv-wash" src="${esc(w.getAttribute('src'))}" alt="" onerror="this.remove()">` : ''; };
   // one page, as an element
   const pageEl = p => {
     if (p < 0 || p >= n) return el('bv-page bk-none', blankPage());
@@ -702,15 +706,14 @@ async function viewSetBinder(id, tok) {
   const [set, fx] = await Promise.all([getSet(id), getFx()]);
   if (tok !== routeToken) return;
   $('.bv-ttl h1').textContent = set.name;
-  if (!sum0) { const had = coverEl.isConnected; const old = coverEl; board(set.name, set.logo); if (had) { coverEl.classList.add('shut'); old.replaceWith(coverEl); } }
+  if (!sum0) { const had = coverEl.isConnected; const old = coverEl; board(set.name, set.logo, set.cards.find(c => c.image && !isBase(c, set))?.image || set.cards.find(c => c.image)?.image); if (had) { coverEl.classList.add('shut'); old.replaceWith(coverEl); } }
   const details = {};
   await pool(set.cards, CARD_POOL, async c => { try { details[c.id] = await getCard(c.id); } catch {} }, (d, t) => { if (tok === routeToken && Date.now() - opened > 600 && $('#bv-count')) $('#bv-count').textContent = `Getting cards ${d} of ${t}`; });
   if (tok !== routeToken) return;
+  let model;
   const load = () => {
     const m = computeSet(set, details, fx);
-    slots = binderUI.mode === 'base'
-      ? m.rows.map(r => ({ c: r.c, own: r.ownedAny, tag: r.ownedAny ? r.vrows.filter(v => v.q).map(v => vShort(v)).join(' ') : '' }))
-      : m.rows.flatMap(r => r.vrows.map(v => ({ c: r.c, own: !!v.q, tag: vShort(v), q: v.q })));
+    slots = slotsOf(m); model = m;
     const per = binderUI.size; n = Math.max(1, Math.ceil(slots.length / per));
     page = Math.min(page, n - 1); if (two) page -= page % 2;
     pages.clear();
@@ -732,6 +735,21 @@ async function viewSetBinder(id, tok) {
     if (tok !== routeToken) return;
     if (!turn && coverEl.classList.contains('shut')) { coverEl.classList.remove('shut'); begin(1, true); settle(true, 820); }
   }
+
+  // cards you just added drop into their pockets; if that fills the page, foil runs across it pocket by pocket
+  const landed = (at, wasDone) => {
+    const per = binderUI.size, mine = at.filter(i => { const p = Math.floor(i / per); return p === page || (two && p === page + 1); });
+    for (const i of mine) { const pg = pageEl(Math.floor(i / per)), b = pg.querySelectorAll('.bv-pocket')[i % per]; pg.classList.add('slotting'); b.classList.add('slot'); setTimeout(() => { b.classList.remove('slot'); pg.classList.remove('slotting'); }, 1100); }
+    if (navigator.vibrate) navigator.vibrate(10);
+    const full = [...new Set(mine.map(i => Math.floor(i / per)))].filter(p => slots.slice(p * per, p * per + per).every(s => s.own));
+    if (!wasDone && model.mOwned >= model.mTotal) { setTimeout(() => { if (tok === routeToken) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`, binderCover(id, set.name, set.logo, S.summaries[id])); }, 900); return; }
+    if (full.length) setTimeout(() => {
+      if (tok !== routeToken) return;
+      for (const p of full) { const pg = pageEl(p); pg.querySelectorAll('.bv-pocket').forEach((b, i) => b.style.setProperty('--i', i)); pg.classList.add('filled'); $('#bk-ticks').children[p]?.classList.add('pop'); setTimeout(() => pg.classList.remove('filled'), 2200); }
+      if (navigator.vibrate) navigator.vibrate([10, 50, 10, 50, 16]);
+      const pl = $('#bv-pg'); pl.textContent = `Page ${full[0] + 1} complete`; pl.classList.add('foiltext'); setTimeout(() => { if (tok === routeToken) { pl.classList.remove('foiltext'); label(); } }, 2600);
+    }, 620);
+  };
 
   // drag a page over with a finger
   let drag = null, quiet = 0;
@@ -764,7 +782,13 @@ async function viewSetBinder(id, tok) {
   stage.addEventListener('pointerup', drop); stage.addEventListener('pointercancel', drop);
   stage.addEventListener('click', e => {
     if (performance.now() - quiet < 350) return;
-    const c = e.target.closest('.bv-pocket[data-card]'); if (c && !turn) openCard(c.dataset.card, set, details, fx, () => { if (tok !== routeToken) return; load(); paint(); });
+    const c = e.target.closest('.bv-pocket[data-card]'); if (c && !turn) openCard(c.dataset.card, set, details, fx, () => {
+      if (tok !== routeToken) return;
+      const had = new Set(slots.filter(s => s.own).map(s => s.k)), wasDone = model.mOwned >= model.mTotal;
+      load(); paint();
+      const fresh = slots.map((s, i) => [s, i]).filter(([s]) => s.own && !had.has(s.k));
+      if (fresh.length) landed(fresh.map(f => f[1]), wasDone);
+    });
   });
   $('#bv-prev').onclick = () => flip(-1); $('#bv-next').onclick = () => flip(1);
   range.oninput = () => { if (turn) finish(); const p = Math.min(n - 1, +range.value); page = two ? p - p % 2 : p; paint(); };
@@ -888,18 +912,23 @@ async function viewMon(n, tok) {
   await Promise.all(cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
   if (tok !== routeToken) return;
   const stale = cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
-  const hero = monSums()[n]?.img || [...cards].reverse().find(c => c.image)?.image;
+  // the Pokémon's own card, not a Trainer that mentions it (Charizard Spirit Link)
+  const own = new RegExp('(^|\\s)' + normName(name) + '( (ex|gx|v|vmax|vstar|star))?$'), pics = [...cards].reverse().filter(c => c.image);
+  const hero = monSums()[n]?.img || (pics.find(c => own.test(normName(c.name))) || pics[0])?.image;
   monUI.q = '';
   const followBtn = () => `<button class="binderbtn followbtn" id="follow" aria-pressed="${isFollowed(n)}">${isFollowed(n) ? '✓ Collecting' : '+ Collect'}</button>`;
   view.innerHTML = `
-    <header class="shero">
-      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
+    <header class="shero covered">
+      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'low'))}')"` : ''}></div>
       <a class="back" href="#/mons" aria-label="Back to Pokémon">‹</a>
       ${followBtn()}
-      <h1 class="title">${esc(name)}</h1>
-      <p class="sub num">${dexNo(n)} · ${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p>
+      <div class="sh-top">
+        ${hero ? `<span class="sh-sleeve"><img src="${esc(imgUrl(hero, 'high'))}" alt="" onerror="this.parentElement.remove()"></span>` : ''}
+        <div class="sh-head"><h1 class="title">${esc(name)}</h1>
+          <p class="sub num">${dexNo(n)}<br>${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p></div>
+      </div>
+      <div class="meters" id="meters"></div>
     </header>
-    <div class="meters" id="meters"></div>
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     ${toolsHTML({ place: 'Card, number or set', label: 'Find a card by name, number or set', sorts: '<option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Card name, A to Z</option>' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
@@ -1031,7 +1060,7 @@ function route() {
   const [p, a] = h.split('/');
   const tab = ['set', 'mons', 'mon', 'colls', 'coll'].includes(p) ? 'sets' : p === 'binder' ? 'home' : (p || 'home');
   document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
-  closeSheet();
+  closeSheet(); hold?.close(); document.querySelector('.pdone')?.remove();
   if (p !== 'binder' || binderAt?.id !== decodeURIComponent(a || '')) binderAt = null;
   const tok = ++routeToken;
   let st = history.state;
@@ -1412,28 +1441,33 @@ async function viewSet(id, tok) {
   setUI.q = '';
 
   view.innerHTML = `
-    <header class="shero">
-      <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
+    <header class="shero covered">
+      <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'low'))}')"` : ''}></div>
       <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
-      <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
-      ${setLogoSrc(set.id, set.logo) ? `<img class="slogo" src="${esc(setLogoSrc(set.id, set.logo))}" alt="" ${LOCAL_LOGOS.has(set.id) ? '' : `data-png="${esc(set.logo)}.png"`} data-name="${esc(set.name)}" onerror="logoFail(this)">` : `<span class="slogo-alt" data-name="${esc(set.name)}" hidden></span>`}
-      <h1 class="title">${esc(set.name)}</h1>
-      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
+      <div class="sh-top">
+        <a class="sh-cover" id="setcover" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Open the ${esc(set.name)} binder">${binderCover(set.id, set.name, set.logo, S.summaries[set.id], { small: true, wash: heroCard })}</a>
+        <div class="sh-head"><h1 class="title">${esc(set.name)}</h1>
+          <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''}<br>${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
+          <a class="btn" href="#/binder/${encodeURIComponent(set.id)}">Open binder</a></div>
+      </div>
+      <div class="meters" id="meters"></div>
     </header>
-    <div class="meters" id="meters"></div>
     ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>Tap a version to tick it off.</b> The buttons under each card are its versions: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap the card for prices and more.<span class="small"><b>Master set</b> counts every version, including reverse holos and secret rares. <b>Base set</b> is one of each numbered card.</span></div><button class="btn" id="hintok">Got it</button></div>`}
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     ${toolsHTML({ place: 'Name or number', label: 'Find a card in this set by name or number', sorts: '<option value="num">Sort by card number</option><option value="price">Sort by price, high to low</option><option value="name">Sort by name, A to Z</option>', more: 'Set options' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
 
-  let model, wasDone = null;
+  let model, wasDone = null, dressed = S.summaries[set.id]?.top?.[0]?.image || '';
+  // the first time you open a set, its best card is only known once the prices are in: put it in the cover's window then
+  const dressCover = () => { const top = topOf(model), art = top[0]?.image || ''; if (art === dressed) return; dressed = art; $('#setcover').innerHTML = binderCover(set.id, set.name, set.logo, { top, master: [model.mOwned, model.mTotal] }, { small: true, wash: heroCard }); if (art) { const w = $('.shero .wash'); w.classList.remove('fallback'); w.style.backgroundImage = `url('${imgUrl(art, 'low')}')`; } };
   const checkDone = () => {
     const done = { base: model.baseOwned >= model.baseTotal && model.baseTotal > 0, master: model.mOwned >= model.mTotal && model.mTotal > 0 };
-    if (!stale.length) { if (wasDone && !wasDone.master && done.master) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`); else if (wasDone && !wasDone.base && done.base) celebrate(`${set.name} base set complete`, `All ${model.baseTotal} numbered cards. On to the master set.`); wasDone = done; }
+    if (!stale.length) { if (wasDone && !wasDone.master && done.master) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`, binderCover(set.id, set.name, set.logo, { top: topOf(model), master: [model.mOwned, model.mTotal] })); else if (wasDone && !wasDone.base && done.base) celebrate(`${set.name} base set complete`, `All ${model.baseTotal} numbered cards. On to the master set.`); wasDone = done; }
   };
   const draw = () => {
     model = computeSet(set, details, fx);
     $('#meters').innerHTML = metersHTML(model, stale.length > 0);
+    if (!stale.length) dressCover();
     checkDone();
     $('#grid').className = 'grid v' + setUI.view;
     { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
@@ -1454,12 +1488,21 @@ async function viewSet(id, tok) {
   // 250 card set took a quarter of a second on a mid-range phone. The card stays put even if it no longer matches
   // the filter, so the grid doesn't shift under your thumb; it tidies up on the next filter, sort or search.
   const refresh = cid => {
+    document.querySelector('.pdone')?.remove(); // an undo takes the page back below full
     const tile = $('#grid').querySelector(`.pip[data-id="${CSS.escape(cid)}"]`)?.closest('.tile');
     if (!tile) return draw();
+    const old = stale.length ? null : slotsOf(model), had = model.rows.find(r => r.c.id === cid)?.ownedAny;
     model = computeSet(set, details, fx);
     $('#meters').innerHTML = metersHTML(model, stale.length > 0);
     for (const [k, , fn] of FILTERS) $(`[data-f="${k}"] .cnt`).textContent = model.rows.filter(fn).length;
     const row = model.rows.find(r => r.c.id === cid); if (row) tile.outerHTML = cardTile(row);
+    if (row?.ownedAny && !had) $('#grid').querySelector(`.pip[data-id="${CSS.escape(cid)}"]`)?.closest('.tile')?.classList.add('just');
+    $('#setcover .cover')?.classList.toggle('done', model.mTotal > 0 && model.mOwned >= model.mTotal);
+    if (old && model.mOwned < model.mTotal) { // the finished set has its own, bigger moment
+      const now = slotsOf(model), per = binderUI.size, full = (l, p) => l.slice(p * per, p * per + per).every(x => x.own);
+      const p = now.findIndex((x, i) => x.c.id === cid && x.own && !old[i]?.own && full(now, Math.floor(i / per)) && !full(old, Math.floor(i / per)));
+      if (p >= 0) pageDone(set, now, Math.floor(p / per));
+    }
     checkDone();
     if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
   };
@@ -1521,14 +1564,24 @@ function popPip(cid, v, wasOwnedAny) {
   const tile = pip.closest('.tile'); if (tile && !wasOwnedAny && !tile.classList.contains('none')) tile.classList.add('just');
 }
 // a short moment when a base or master set is finished
-function celebrate(title, sub) {
+function celebrate(title, sub, cover) {
   document.querySelector('.cele')?.remove();
   const el = document.createElement('div'); el.className = 'cele'; el.setAttribute('role', 'status');
-  el.innerHTML = `<div class="cele-card"><svg class="cele-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="celeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8fd2"/><stop offset=".3" stop-color="#c7a4ff"/><stop offset=".55" stop-color="#88ebff"/><stop offset="1" stop-color="#ffe07a"/></linearGradient></defs><circle cx="60" cy="60" r="50" pathLength="100"/><path d="M40 61l14 14 27-29" pathLength="100"/></svg><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
+  el.innerHTML = cover ? `<div class="cele-set"><div class="cele-cover">${cover}</div><b>${esc(title)}</b><span>${esc(sub)}</span></div>` : `<div class="cele-card"><svg class="cele-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="celeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8fd2"/><stop offset=".3" stop-color="#c7a4ff"/><stop offset=".55" stop-color="#88ebff"/><stop offset="1" stop-color="#ffe07a"/></linearGradient></defs><circle cx="60" cy="60" r="50" pathLength="100"/><path d="M40 61l14 14 27-29" pathLength="100"/></svg><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
   document.body.append(el);
   if (navigator.vibrate) navigator.vibrate([12, 60, 18]);
   const bye = () => { el.classList.add('out'); setTimeout(() => el.remove(), 300); };
-  el.addEventListener('click', bye); setTimeout(bye, 3200);
+  el.addEventListener('click', bye); setTimeout(bye, cover ? 4600 : 3200);
+}
+// a binder page you just filled from the checklist: a small copy of the page, foil running across it, and a way to go and see it
+function pageDone(set, slots, p) {
+  document.querySelector('.pdone')?.remove();
+  const per = binderUI.size, a = document.createElement('a'); a.className = 'pdone'; a.href = '#/binder/' + encodeURIComponent(set.id); a.setAttribute('role', 'status');
+  a.innerHTML = `<span class="pd-page" style="--cols:${POCKETS[per][0]}">${slots.slice(p * per, p * per + per).map((s, i) => `<i style="--i:${i}">${s.c.image ? `<img src="${esc(imgUrl(s.c.image, 'low'))}" alt="" onerror="this.remove()">` : ''}</i>`).join('')}</span><span class="pd-tx"><b>Page ${p + 1} complete</b><span>See it in your binder</span></span>`;
+  document.body.append(a);
+  if (navigator.vibrate) navigator.vibrate([10, 50, 10, 50, 16]);
+  const bye = () => { a.classList.add('out'); setTimeout(() => a.remove(), 300); }, t = setTimeout(bye, 4600);
+  a.addEventListener('click', () => { clearTimeout(t); a.remove(); binderAt = { id: set.id, page: p }; });
 }
 function cardTile(r) {
   const { c, vrows } = r;
@@ -1591,6 +1644,43 @@ function finishOf(d, v) {
   return 'plain';
 }
 const FINISH_NOTE = { plain: 'No foil', holo: 'Foil picture', rev: 'Foil around the picture', full: 'Foil all over' };
+// hold a card: it lifts out of the sheet to fill the screen, and turns under your finger or with the phone
+let hold = null;
+function openHold(from, pc, info) {
+  if (hold) return;
+  const el = document.createElement('div'); el.className = 'hold'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', info.name);
+  const src = from.querySelector('img')?.currentSrc || '', still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.innerHTML = `${src ? `<img class="hold-wash" src="${esc(src)}" alt="">` : ''}<button class="iconbtn hold-x" aria-label="Put the card back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="hold-stage"></div>
+    <div class="hold-foot"><b>${esc(info.name)}</b><span class="hold-sub"></span>${info.tabs}</div>`;
+  const card = from.cloneNode(true); card.removeAttribute('id'); card.removeAttribute('role'); card.removeAttribute('tabindex'); card.removeAttribute('aria-label'); card.classList.remove('claim');
+  const stage = el.querySelector('.hold-stage'), lift = document.createElement('div'); lift.className = 'hold-lift'; lift.append(card); stage.append(lift);
+  sheet.after(el);
+  const move = back => {
+    const a = ($('#bigcard') || from).getBoundingClientRect(), b = lift.getBoundingClientRect(); if (still || !a.width || !b.width) return null;
+    const away = { transform: `translate(${a.left + a.width / 2 - b.left - b.width / 2}px,${a.top + a.height / 2 - b.top - b.height / 2}px) scale(${a.width / b.width})` };
+    return lift.animate(back ? [{ transform: 'none' }, away] : [away, { transform: 'none' }], { duration: back ? 260 : 420, easing: back ? 'cubic-bezier(.4,0,.6,1)' : 'cubic-bezier(.2,.9,.25,1)', fill: back ? 'forwards' : 'none' });
+  };
+  move(false); from.style.visibility = 'hidden';
+  let down = null;
+  const lean = (x, y) => { const c = v => Math.min(1.15, Math.max(-.15, v)); x = c(x); y = c(y); card.style.setProperty('--ry', ((x - .5) * 46).toFixed(2) + 'deg'); card.style.setProperty('--rx', ((.5 - y) * 34).toFixed(2) + 'deg'); card.style.setProperty('--fx', x * 100 + '%'); card.style.setProperty('--fy', y * 100 + '%'); card.classList.remove('live'); };
+  const rest = () => { down = null; card.classList.remove('held'); card.style.removeProperty('--ry'); card.style.removeProperty('--rx'); card.classList.add('live'); };
+  stage.onpointerdown = e => { down = e.pointerId; card.classList.add('held'); try { stage.setPointerCapture(e.pointerId); } catch {} stage.onpointermove(e); };
+  stage.onpointermove = e => { if (down !== e.pointerId && e.pointerType !== 'mouse') return; const r = stage.getBoundingClientRect(); lean((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
+  stage.onpointerup = stage.onpointercancel = stage.onpointerleave = rest;
+  const close = () => { if (!hold) return; hold = null; const g = move(true), done = () => { from.style.visibility = ''; $('#bigcard')?.style.removeProperty('visibility'); el.remove(); }; el.classList.add('out'); g ? g.finished.then(done, done) : done(); $('#bigcard')?.focus({ preventScroll: true }); };
+  hold = { tilt: (x, y) => { if (down == null) lean(.5 + (x - .5) * 1.1, .5 + (y - .5) * 1.1); }, close, back: () => { if (history.state?.hold) history.back(); else close(); },
+    show: (fin, sub, key) => { card.dataset.fin = fin; el.querySelector('.hold-sub').textContent = sub; el.querySelectorAll('[data-see]').forEach(t => t.setAttribute('aria-pressed', t.dataset.see === key)); } };
+  el.onclick = e => { const see = e.target.closest('[data-see]'); if (see) { pc.v = see.dataset.see; pc.redraw?.(); return; } if (e.target.closest('.hold-x')) hold?.back(); };
+  try { history.pushState({ ...(history.state || {}), hold: 1 }, ''); } catch {}
+  pc.show(); el.querySelector('.hold-x').focus({ preventScroll: true });
+}
+addEventListener('popstate', e => { if (hold && !e.state?.hold) hold.close(); });
+addEventListener('keydown', e => {
+  if (!hold) return;
+  if (e.key === 'Escape') { e.stopImmediatePropagation(); hold.back(); }
+  if (e.key === 'Tab') { const f = [...document.querySelectorAll('.hold button')], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+}, true);
 async function openCard(cardId, set, details, fx, redraw) {
   let d = details?.[cardId];
   // the page behind redraws only if something changed while the card was open, and only once the sheet has
@@ -1635,7 +1725,7 @@ async function openCard(cardId, set, details, fx, redraw) {
     sheetBody.innerHTML = `<div class="cs">
       <div class="cs-head"><h2 id="sheet-title">${esc(brief.name)}</h2>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · <span class="num">${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}</span>${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p></div>
-      <div class="stage"><span class="art fin live" id="bigcard">${bigImg(brief.image, brief.name)}<span class="noimg">No picture of this card yet</span>${brief.image ? '<i class="fx fx-r"><i></i></i><i class="fx fx-t"><i></i></i><i class="fx-g"></i>' : ''}</span></div>
+      <div class="stage"><span class="art fin live" id="bigcard" ${brief.image ? `role="button" tabindex="0" aria-label="Hold ${esc(brief.name)} full screen"` : ''}>${bigImg(brief.image, brief.name)}<span class="noimg">No picture of this card yet</span>${brief.image ? '<i class="fx fx-r"><i></i></i><i class="fx fx-t"><i></i></i><i class="fx-g"></i>' : ''}</span></div>
       ${priced.length > 1 ? `<div class="vsee"><div class="pc-vtabs" role="group" aria-label="Show the card as">${priced.map(x => `<button data-see="${esc(x.v.key)}" aria-label="${esc(x.v.label)}">${esc(vShort(x.v))}</button>`).join('')}</div></div>` : ''}
       <p class="finnote small" id="finnote" aria-live="polite"></p>
       <div class="vrows">
@@ -1671,15 +1761,21 @@ async function openCard(cardId, set, details, fx, redraw) {
       const x = priced.find(y => y.v.key === pc.v) || priced[0], f = finishOf(d, x?.v), b = $('#bigcard'); if (!b) return;
       b.dataset.fin = f; b.classList.toggle('wotc', WOTC.test(setId));
       $('#finnote').textContent = `${x.v.label}${brief.image ? ' · ' + FINISH_NOTE[f] : ''}`;
+      hold?.show(f, `${x.v.label}${x.pr ? ' · ' + aud(x.pr.aud) : ''}`, pc.v);
       sheetBody.querySelectorAll('[data-see]').forEach(t => t.setAttribute('aria-pressed', t.dataset.see === pc.v));
     };
+    if (hold) $('#bigcard').style.visibility = 'hidden';
     pc.show();
     if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
     const big = $('#bigcard'), stage = big.parentElement;
     sharpen(big);
     pc.redraw = () => { pc.show(); if ($('#pchart')) drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); };
-    const tilt = pc.tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
+    const tilt = pc.tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); hold?.tilt(x, y); };
     stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
+    const lift = () => { if (brief.image) openHold(big, pc, { name: brief.name, tabs: sheetBody.querySelector('.vsee')?.outerHTML || '' }); };
+    let px = 0, py = 0; stage.onpointerdown = e => { px = e.clientX; py = e.clientY; };
+    big.onclick = e => { if (Math.hypot(e.clientX - px, e.clientY - py) < 10) lift(); };
+    big.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); lift(); } };
     stage.onpointerleave = () => { big.style.removeProperty('--ry'); big.style.removeProperty('--rx'); big.classList.add('live'); };
   };
   if (sheet.hidden) openSheet('', redraw); else onSheetClose = redraw || null;
@@ -1713,7 +1809,7 @@ async function openCard(cardId, set, details, fx, redraw) {
   sheetBody.onclick = e => {
     const see = e.target.closest('[data-see]'); if (see) { pc.v = see.dataset.see; pc.redraw?.(); return; }
     const b = e.target.closest('[data-step]');
-    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop; render(); sheet.querySelector('.sheet-panel').scrollTop = st; }
+    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop, first = +b.dataset.step > 0 && qty(cardId, b.dataset.v) === 1; if (first) pc.v = b.dataset.v; render(); sheet.querySelector('.sheet-panel').scrollTop = st; if (first) { $('.stage').classList.add('claim'); sheetBody.querySelector(`[data-step='1'][data-v="${CSS.escape(b.dataset.v)}"]`)?.closest('.vr')?.classList.add('claimed'); } }
     if (e.target.closest('#wantbtn')) {
       if (S.want[cardId]) { delete S.want[cardId]; toast('Removed from your want list'); }
       else { const vs = variantsFor(cardId, d, setId), miss = vs.find(v => !qty(cardId, v.key)) || vs[0]; S.want[cardId] = { v: (pc.v && vs.some(v => v.key === pc.v)) ? pc.v : miss?.key || 'normal', target: null, at: today(), name: brief.name, image: brief.image || d?.image || '' }; toast('Added to your want list'); }

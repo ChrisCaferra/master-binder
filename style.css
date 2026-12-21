@@ -323,7 +323,32 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .shero .slogo{max-height:40px;max-width:140px;object-fit:contain;margin-bottom:12px;filter:drop-shadow(0 3px 8px rgba(0,0,0,.5));align-self:flex-start}
 .shero .title{font-size:clamp(30px,8.4vw,46px)}
 .shero .sub{color:var(--ink2);font-size:12.5px;margin:0 0 4px}
-@media(min-width:1000px){.shero{margin-top:0;border-radius:0 0 var(--r-lg) var(--r-lg);padding-top:76px}}
+@media(min-width:1000px){.shero,.shero.covered{padding-top:76px}}
+
+/* set and Pokémon pages open like the binder they belong to: the cover's own colour, the cover itself, then progress */
+.shero.covered{padding-top:calc(72px + var(--sat));padding-bottom:16px}
+.shero.covered .wash{filter:blur(34px) saturate(2.1) brightness(.62);opacity:.85}
+.shero.covered::after{background:linear-gradient(180deg,rgba(13,15,26,.12) 0%,rgba(13,15,26,.42) 60%,var(--bg) 100%)}
+.sh-top{display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px;align-items:center;perspective:900px}
+.sh-top .sh-cover{width:clamp(118px,33vw,150px);animation:none;transform:rotateY(14deg);transform-origin:0 50%}
+.sh-top .sh-cover:active{transform:rotateY(4deg) scale(.98)}
+@media(hover:hover){.sh-top .sh-cover:hover{transform:rotateY(4deg)}}
+.cover.sm{padding:11px 9px 11px 21px;gap:7px;border-radius:4px 11px 11px 4px}
+.cover.sm::before{background:linear-gradient(90deg,rgba(0,0,0,.42) 0,rgba(0,0,0,.18) 9px,rgba(0,0,0,.5) 11px,rgba(255,255,255,.14) 12px,transparent 16px),radial-gradient(120% 80% at 25% 0,rgba(255,255,255,.17),transparent 60%)}
+.cover.sm:not(.done)::after{inset:4px 4px 4px 16px;border-width:1px;border-radius:7px}
+.cover.sm.done::after{border-width:2.5px}
+.cover.sm .cv-logo{height:27px}.cover.sm .cv-logo img{max-height:27px;max-width:94%}.cover.sm .cv-logo .ph{font-size:12px}
+.cover.sm .cv-window{border-radius:5px;box-shadow:0 5px 12px rgba(0,0,0,.45),0 0 0 2px rgba(255,255,255,.09)}
+.sh-sleeve{display:block;width:clamp(104px,29vw,132px);aspect-ratio:63/88;border-radius:7px;overflow:hidden;transform:rotateY(12deg);transform-origin:0 50%;box-shadow:0 18px 30px -8px rgba(2,3,10,.75),0 0 0 3px rgba(255,255,255,.1)}
+.sh-sleeve img{display:block;width:100%;height:100%;object-fit:cover}
+.sh-head{display:grid;gap:8px;justify-items:start}
+.sh-head .title{font-size:clamp(25px,7.4vw,46px);line-height:1.02;overflow-wrap:break-word;text-shadow:0 2px 12px rgba(4,5,12,.5)}
+.shero .sh-head .sub{margin:0;font-size:13px;line-height:1.5}
+.sh-head .btn{margin-top:4px;background:rgba(13,15,26,.5)}
+.shero.covered .meters{margin-top:20px;background:rgba(13,15,26,.5);border-color:var(--line2)}
+.shero.covered .meters .bar{background:rgba(4,5,12,.5)}
+.shero.covered .meters :is(.lbl,.of,.small),.shero.covered .mx-foot{color:var(--ink2)}
+@media(min-width:760px){.shero.covered{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,420px);align-items:end;gap:28px}.shero.covered .meters{margin-top:0}}
 
 /* progress block: master set leads, base set and value beside it */
 .meters{display:grid;gap:12px;margin:4px 0 0;padding:16px;border-radius:var(--r-lg);background:var(--s1) var(--gloss);border:1px solid var(--line);box-shadow:var(--rim)}
@@ -716,6 +741,58 @@ main:has(.book){container-type:inline-size}
 .bk-scrub input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;touch-action:pan-y}
 .bk-scrub:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:4px;border-radius:6px}
 .bk-pg{margin:6px 0 0;text-align:center;font:500 12.5px var(--mono);color:var(--mute);min-height:18px}
+
+/* ---------- moments: a card landing in its pocket, a page filled, a set finished ---------- */
+.bv-page.slotting{overflow:visible;z-index:7}
+.bv-pocket.slot{z-index:6;animation:slot .62s cubic-bezier(.3,.9,.3,1) both}
+@keyframes slot{0%{transform:translateY(-34px) scale(1.34) rotate(-4deg);box-shadow:0 34px 40px rgba(0,0,0,.6)}62%{transform:translateY(2px) scale(.985);box-shadow:0 2px 5px rgba(0,0,0,.5)}100%{transform:none}}
+.bv-pocket.slot::before,.bv-page.filled .bv-pocket::before,.pd-page i::after,.stage.claim .art::after{content:"";position:absolute;top:0;bottom:0;left:0;width:300%;z-index:4;pointer-events:none;opacity:0;mix-blend-mode:color-dodge;
+  background:linear-gradient(115deg,transparent 35%,rgba(255,143,210,.75) 44%,rgba(136,235,255,.75) 50%,rgba(255,224,122,.65) 56%,transparent 65%);animation:sweep .8s .4s ease-out backwards}
+.bv-page.filled .bv-pocket::before{animation:sweep .75s calc(var(--i) * 70ms) ease-out backwards}
+.bv-page.filled .bv-pocket{animation:nudge .45s calc(var(--i) * 70ms + 60ms) ease-out}
+@keyframes nudge{40%{transform:scale(1.045)}}
+.bk-ticks i.pop{animation:tickpop .7s var(--drop)}
+@keyframes tickpop{40%{transform:scaleY(1.35)}}
+.foiltext{color:transparent!important;background:var(--foil) center/240px 100%;-webkit-background-clip:text;background-clip:text;font-weight:700!important}
+.stage.claim{animation:claim .6s cubic-bezier(.3,.9,.3,1)}
+.stage.claim .art::after{animation:sweep .95s .22s ease-out backwards}
+@keyframes claim{0%{transform:none}38%{transform:translateY(-12px) scale(1.05)}78%{transform:translateY(1px) scale(.995)}100%{transform:none}}
+.vr.claimed output{animation:pop .4s var(--drop)}
+/* from the checklist: a small copy of the finished page rises above the tabs */
+.pdone{position:fixed;z-index:58;left:50%;bottom:calc(var(--tab) + var(--sab) + 82px);transform:translateX(-50%);display:flex;align-items:center;gap:16px;width:max-content;max-width:calc(100vw - 32px);padding:12px 22px 12px 12px;border-radius:var(--r);background:var(--s2) var(--gloss);border:1px solid var(--line3);box-shadow:var(--sh2),var(--rim);animation:pdin .5s var(--drop)}
+.pdone.out{opacity:0;transition:opacity .28s}
+@keyframes pdin{from{transform:translate(-50%,40px) scale(.94);opacity:0}}
+.pd-page{display:grid;grid-template-columns:repeat(var(--cols),20px);gap:3px;padding:5px 5px 5px 8px;border-radius:3px 6px 6px 3px;background:#12162a;box-shadow:inset 3px 0 0 var(--s4)}
+.pd-page i{position:relative;isolation:isolate;overflow:hidden;aspect-ratio:63/88;border-radius:2px;background:var(--s3)}
+.pd-page img{display:block;width:100%;height:100%;object-fit:cover}
+.pd-page i::after{animation:sweep .75s calc(var(--i) * 70ms + .35s) ease-out backwards}
+.pd-tx{display:grid;gap:1px}.pd-tx b{font:800 17px/1.2 var(--display);letter-spacing:-.01em}.pd-tx span{font-size:13px;color:var(--mute)}
+@media(min-width:1000px){.pdone{margin-left:100px;bottom:92px}}
+/* a finished set: its cover comes up and the foil edge draws itself on */
+.cele:has(.cele-set){background:rgba(5,6,12,.84)}
+.cele-set{display:grid;justify-items:center;gap:6px;text-align:center;perspective:1000px}
+.cele-set b{font:800 26px/1.1 var(--display);letter-spacing:-.02em;margin-top:26px;max-width:300px}
+.cele-set>span{font-size:14px;color:var(--ink2)}
+.cele-cover{position:relative;width:min(60vw,250px);aspect-ratio:.76;border-radius:6px 16px 16px 6px;box-shadow:0 30px 60px -12px #000,0 0 70px rgba(160,190,255,.22);animation:coverup .9s cubic-bezier(.2,.9,.25,1)}
+@keyframes coverup{from{transform:translateY(60px) rotateY(-70deg) scale(.8);opacity:0}}
+.cele-cover .cover::after{animation:edge 1.1s .55s ease-out backwards}
+@keyframes edge{from{clip-path:inset(100% 0 0 0);opacity:.2}to{clip-path:inset(0)}}
+
+/* ---------- holding a card ---------- */
+#bigcard[role=button]{cursor:zoom-in}
+.hold{position:fixed;inset:0;z-index:55;display:grid;grid-template-rows:minmax(0,1fr) auto;overflow:hidden;background:#07080f;animation:fadein .3s ease-out;touch-action:none;user-select:none;-webkit-user-select:none}
+.hold.out{background:transparent;transition:background-color .26s}.hold.out>:not(.hold-stage){opacity:0;transition:opacity .16s}
+.hold-wash{position:absolute;left:-30%;top:-20%;width:160%;height:140%;object-fit:cover;filter:blur(60px) saturate(1.9) brightness(.34)}
+.hold-x{position:absolute;z-index:3;top:calc(14px + var(--sat));right:var(--g);background:rgba(13,15,26,.55)}
+.hold-stage{display:grid;place-items:center;padding:calc(64px + var(--sat)) 20px 12px;perspective:1100px;cursor:grab;touch-action:none}
+.hold-lift{perspective:1100px}
+.hold .art.fin{width:min(84vw,calc((100svh - 250px) * .716),460px);border-radius:4.8%/3.4%;visibility:visible;will-change:transform;transform:rotateY(var(--ry,0deg)) rotateX(var(--rx,0deg));transition:transform .5s cubic-bezier(.2,.9,.3,1.1);box-shadow:0 40px 70px -10px rgba(0,0,0,.75)}
+.hold .art.fin.held{transition-duration:.07s}
+.hold-foot{position:relative;display:grid;justify-items:center;gap:2px;padding:6px 20px calc(24px + var(--sab));text-align:center}
+.hold-foot b{font:800 24px/1.15 var(--display);letter-spacing:-.02em}
+.hold-sub{font-size:14px;color:var(--ink2);min-height:21px}
+.hold-foot .vsee .pc-vtabs{background:rgba(13,15,26,.55)}
+@media(prefers-reduced-motion:reduce){.bv-pocket::before,.pd-page i::after,.stage .art::after{display:none}}
 
 /* ---------- foil that follows the print: where a card shines depends on its version and rarity ---------- */
 .stage .art.fin{width:min(64vw,264px)}
