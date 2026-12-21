@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v33'; // keep in step with the cache name in sw.js
+const BUILD = 'v34'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -949,7 +949,7 @@ async function viewMon(n, tok) {
       <div class="meters" id="meters"></div>
     </header>
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
-    ${toolsHTML({ place: 'Card, number or set', label: 'Find a card by name, number or set', sorts: '<option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Card name, A to Z</option>' })}
+    ${toolsHTML({ place: 'Card, number or set', label: 'Find a card by name, number or set', sorts: '<option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Name, A to Z</option>' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
   if (!cards.length) { $('#tools').hidden = $('.listbar').hidden = true; $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1">No cards for ${esc(name)} in the card database yet.</div>`; }
   let model;
@@ -969,7 +969,7 @@ async function viewMon(n, tok) {
     if (monUI.sort === 'new') rows.reverse();
     if (monUI.sort === 'price') rows.sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
     if (monUI.sort === 'name') rows.sort((a, b) => a.c.name.localeCompare(b.c.name));
-    $('#lcount').textContent = countLine(rows.length, model.rows.length);
+    $('#lcount').textContent = q ? `${rows.length} found` : '';
     if (cards.length) $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(monUI.q)}”.` : EMPTY[monUI.filter]}</div>`;
     const top = model.rows.filter(r => r.ownedAny && r.c.image).sort((a, b) => (b.ownedBest ?? -1) - (a.ownedBest ?? -1))[0];
     if (isFollowed(n) || model.mOwned) saveMonSum(n, { cards: [model.baseOwned, model.baseTotal], vers: [model.mOwned, model.mTotal], value: model.value, total: cards.length, img: top?.c.image || hero || '', t: Date.now() });
@@ -978,7 +978,7 @@ async function viewMon(n, tok) {
   $('#sort').value = monUI.sort;
   view.addEventListener('click', e => {
     if (tok !== routeToken) return;
-    const f = e.target.closest('[data-f]'); if (f) { monUI.filter = f.dataset.f; draw(); }
+    const f = e.target.closest('[data-f]'); if (f && f.dataset.f !== monUI.filter) { monUI.filter = f.dataset.f; draw(); dealIn(); }
     if (e.target.closest('#follow')) {
       S.mons ||= {};
       if (S.mons[n]) { delete S.mons[n]; toast(`Stopped collecting ${name}`); } else { S.mons[n] = { t: Date.now() }; toast(`Collecting ${name}. Find it under Sets, Pokémon.`); }
@@ -987,7 +987,7 @@ async function viewMon(n, tok) {
     const vb = e.target.closest('[data-view]');
     if (vb && vb.dataset.view !== setUI.view) { setUI.view = vb.dataset.view; try { localStorage.setItem('mb-view', setUI.view); } catch {} draw(); toast(VIEW_NAMES[setUI.view], null, undefined, 1200); }
   });
-  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { monUI.q = e.target.value.trim(); draw(); }, 150); });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { monUI.q = e.target.value.trim(); draw(); toListTop(); }, 150); });
   $('#sort').addEventListener('change', e => { monUI.sort = e.target.value; draw(); });
   $('#grid').addEventListener('click', e => {
     const pip = e.target.closest('.pip');
@@ -1014,7 +1014,7 @@ async function viewMon(n, tok) {
 // tabs: one highlight sits under the active option and slides when it changes. Each tab group remembers where its
 // highlight was, so it still slides when the screen redraws (Sets to Pokémon, chart ranges, binder sizes, bottom menu)
 const thumbAt = new Map();
-const TRACKS = [['.fseg,.headtabs,.pc-ranges,.pc-vtabs', ':scope>[aria-pressed=true],:scope>[aria-selected=true]', 'seg-thumb'], ['.tabbar', ':scope>a.on', 'nav-glow']];
+const TRACKS = [['.fseg,.ftabs,.headtabs,.pc-ranges,.pc-vtabs', ':scope>[aria-pressed=true],:scope>[aria-selected=true]', 'seg-thumb'], ['.tabbar', ':scope>a.on', 'nav-glow']];
 // only touch the class when it changes: setting it again still counts as a change, which woke the watcher below,
 // which placed the highlights again, every frame, forever (a forced layout on every frame the app was open)
 const mark = (track, on) => { if (track.classList.contains('has-thumb') !== on) track.classList.toggle('has-thumb', on); };
@@ -1330,7 +1330,7 @@ async function viewColl(id, tok) {
     const by = { new: (a, b) => (b.e.at || 0) - (a.e.at || 0), old: (a, b) => (a.e.at || 0) - (b.e.at || 0), price: (a, b) => b.worth - a.worth, name: (a, b) => a.name.localeCompare(b.name), set: (a, b) => a.set.localeCompare(b.set) || (parseInt(a.no, 10) || 0) - (parseInt(b.no, 10) || 0) };
     rows.sort(by[collUI.sort] || by.new);
     $('#tools').hidden = $('.listbar').hidden = !Object.keys(col.cards || {}).length;
-    $('#lcount').textContent = countLine(rows.length, Object.keys(col.cards || {}).length);
+    $('#lcount').textContent = nq ? `${rows.length} found` : '';
     $('#grid').innerHTML = !Object.keys(col.cards || {}).length
       ? `<div class="empty" style="grid-column:1/-1"><b>Nothing in here yet</b><br>Tap <b>+ Add cards</b>, find a card in Search, Sets or a Pokémon page, then tap <b>Add a copy</b>.</div>`
       : rows.length ? rows.map(r => `<div class="tile some">
@@ -1343,7 +1343,7 @@ async function viewColl(id, tok) {
   draw();
   $('#sort').value = collUI.sort;
   $('#sort').addEventListener('change', e => { collUI.sort = e.target.value; draw(); });
-  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { q = e.target.value.trim(); draw(); }, 150); });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { q = e.target.value.trim(); draw(); toListTop(); }, 150); });
   view.addEventListener('click', e => {
     if (tok !== routeToken) return;
     if (e.target.closest('#addcards')) { collUI.adding = id; collUI.last = id; location.hash = '#/search'; return; }
@@ -1399,18 +1399,29 @@ const ICON_FIND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" st
 function toolsHTML({ place, label, sorts, filters = true, more = '' }) {
   return `<div class="tools ${filters ? '' : 'finding'}" id="tools">
       <div class="toolrow">
-        ${filters ? `<div class="fseg" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}">${l}<span class="cnt"></span></button>`).join('')}</div>
+        ${filters ? `<div class="ftabs" role="group" aria-label="Show">${FILTERS.map(([k, l]) => `<button data-f="${k}"><span class="lb">${l}</span><span class="cnt"></span></button>`).join('')}</div>
         <button class="iconbtn" id="findbtn" aria-expanded="false" aria-controls="find" aria-label="Find a card" title="Find a card">${ICON_FIND}</button>` : ''}
         <div class="findrow"><input class="find" id="find" type="search" placeholder="${esc(place)}" autocomplete="off" enterkeyhint="search" aria-label="${esc(label)}"></div>
       </div>
     </div>
-    <div class="listbar"><span class="small" id="lcount" aria-live="polite"></span><div class="ctl">
-      <label class="iconbtn" title="Sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg><select id="sort" aria-label="Sort cards">${sorts}</select></label>
+    <div class="listbar"><select class="sortby" id="sort" aria-label="Sort cards">${sorts}</select><span class="small" id="lcount" aria-live="polite"></span><div class="ctl">
       <button class="iconbtn" id="layout"></button>
       ${more ? `<button class="iconbtn" id="more" aria-label="${esc(more)}" title="${esc(more)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>` : ''}
     </div></div>`;
 }
-const countLine = (shown, total, word = 'card') => shown === total ? `${total} ${total === 1 ? word : word + 's'}` : `${shown} of ${total} ${total === 1 ? word : word + 's'}`;
+// a new filter starts from its first card, and the cards you can see are dealt in one after another (only those, so it
+// costs the same in a 20 card set and a 250 card one)
+const toListTop = () => {
+  const tools = $('#tools'), grid = $('#grid'); if (!tools || !grid) return;
+  const gap = tools.nextElementSibling.offsetHeight + 24, top = grid.getBoundingClientRect().top - tools.offsetHeight - gap;
+  if (top < -8) scrollBy(0, top);
+};
+function dealIn() {
+  const grid = $('#grid'); if (!grid) return;
+  toListTop();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  [...grid.children].slice(0, 12).forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: i * 18, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }));
+}
 // the find button opens a search box under the filters on phones; closing it clears the search
 document.addEventListener('click', e => {
   const b = e.target.closest('#findbtn'); if (!b) return;
@@ -1476,7 +1487,7 @@ async function viewSet(id, tok) {
     </header>
     ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>Tap a version to tick it off.</b> The buttons under each card are its versions: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap the card for prices and more.<span class="small"><b>Master set</b> counts every version, including reverse holos and secret rares. <b>Base set</b> is one of each numbered card.</span></div><button class="btn" id="hintok">Got it</button></div>`}
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
-    ${toolsHTML({ place: 'Name or number', label: 'Find a card in this set by name or number', sorts: '<option value="num">Sort by card number</option><option value="price">Sort by price, high to low</option><option value="name">Sort by name, A to Z</option>', more: 'Set options' })}
+    ${toolsHTML({ place: 'Name or number', label: 'Find a card in this set by name or number', sorts: '<option value="num">Card number</option><option value="price">Price, high to low</option><option value="name">Name, A to Z</option>', more: 'Set options' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
 
   let model, wasDone = null, dressed = S.summaries[set.id]?.top?.[0]?.image || '';
@@ -1502,7 +1513,7 @@ async function viewSet(id, tok) {
     if (q) rows = rows.filter(r => normName(r.c.name).includes(q) || (qn && normNum(r.c.localId) === qn));
     if (setUI.sort === 'price') rows = [...rows].sort((a, b) => (b.best ?? -1) - (a.best ?? -1));
     if (setUI.sort === 'name') rows = [...rows].sort((a, b) => a.c.name.localeCompare(b.c.name));
-    $('#lcount').textContent = countLine(rows.length, model.rows.length);
+    $('#lcount').textContent = q ? `${rows.length} found` : '';
     $('#grid').innerHTML = rows.length ? rows.map(r => cardTile(r)).join('') : `<div class="empty" style="grid-column:1/-1">${q ? `No cards match “${esc(setUI.q)}”.` : EMPTY[setUI.filter]}</div>`;
     if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
   };
@@ -1532,7 +1543,7 @@ async function viewSet(id, tok) {
   $('#sort').value = setUI.sort;
   $('#hintok') && ($('#hintok').onclick = () => { (S.seen ||= {}).setHint = 1; save(); $('#hint').remove(); });
   view.addEventListener('click', e => {
-    const f = e.target.closest('[data-f]'); if (f) { setUI.filter = f.dataset.f; draw(); }
+    const f = e.target.closest('[data-f]'); if (f && f.dataset.f !== setUI.filter) { setUI.filter = f.dataset.f; draw(); dealIn(); }
     if (e.target.closest('#more')) setMenu(set, () => model, draw);
     const vb = e.target.closest('[data-view]');
     if (vb && vb.dataset.view !== setUI.view) {
@@ -1540,7 +1551,7 @@ async function viewSet(id, tok) {
       draw(); toast(VIEW_NAMES[setUI.view], null, undefined, 1200);
     }
   });
-  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); }, 150); });
+  let ft; $('#find').addEventListener('input', e => { clearTimeout(ft); ft = setTimeout(() => { setUI.q = e.target.value.trim(); draw(); toListTop(); }, 150); });
   $('#sort').addEventListener('change', e => { setUI.sort = e.target.value; draw(); });
   $('#grid').addEventListener('click', e => {
     const pip = e.target.closest('.pip');
@@ -1749,7 +1760,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       <div class="cs-head"><h2 id="sheet-title">${esc(brief.name)}</h2>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · <span class="num">${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}</span>${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p></div>
       <div class="stage"><span class="art fin live" id="bigcard" ${brief.image ? `role="button" tabindex="0" aria-label="Hold ${esc(brief.name)} full screen"` : ''}>${bigImg(brief.image, brief.name)}<span class="noimg">No picture of this card yet</span>${brief.image ? '<i class="fx fx-r"><i></i></i><i class="fx fx-t"><i></i></i><i class="fx-g"></i>' : ''}</span></div>
-      ${priced.length > 1 ? `<div class="vsee"><div class="pc-vtabs" role="group" aria-label="Show the card as">${priced.map(x => `<button data-see="${esc(x.v.key)}" aria-label="${esc(x.v.label)}">${esc(vShort(x.v))}</button>`).join('')}</div></div>` : ''}
+      ${priced.length > 1 ? `<div class="vsee"><div class="pc-vtabs" role="group" aria-label="Show the card as">${priced.map(x => `<button data-see="${esc(x.v.key)}" aria-label="${esc(x.v.label)}">${esc(priced.length > 3 ? vShort(x.v) : vName(x.v))}</button>`).join('')}</div></div>` : ''}
       <p class="finnote small" id="finnote" aria-live="polite"></p>
       <div class="vrows">
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
