@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v32'; // keep in step with the cache name in sw.js
+const BUILD = 'v33'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -577,7 +577,7 @@ async function copyLink(url) {
 }
 function sharesPanelHTML() {
   const list = S.myShares || [];
-  return `<h2>Share with friends</h2><p>Send a read-only link to your collection, a set or your want list. Turn any link off and it stops working straight away.</p>
+  return `<p>Send a read-only link to your collection, a set or your want list. Turn any link off and it stops working straight away.</p>
     ${list.length ? `<ul class="shlist">${list.map(x => `<li><span><b>${esc(x.kind === 'set' ? (S.summaries[x.scope]?.name || x.scope) : x.kind === 'want' ? 'Want list' : 'Collection')}</b><span class="small">${x.kind === 'set' ? 'Set' : 'Link'}</span></span><button class="linkbtn" data-shopen="${esc(x.kind)}|${esc(x.scope || '')}">Manage</button></li>`).join('')}</ul>` : ''}
     <div class="row"><button class="btn" data-shopen="collection|">Share my collection</button><button class="btn" data-shopen="want|">Share want list</button></div>
     <p class="small" style="margin-top:8px">To share one set, open it and tap ⋯.</p>`;
@@ -866,7 +866,8 @@ async function setIndex() {
 }
 const cardSetId = c => c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -(c.localId.length + 1)) : setOf(c.id);
 const isFollowed = n => !!S.mons?.[n];
-const monTabs = on => `<div class="segtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a><a href="#/colls" role="tab" aria-selected="${on === 'colls'}">Collections</a></div>`;
+// the three ways to browse are the page's heading: the one you're on is lit, the others sit beside it
+const monTabs = on => `<h1 class="vh">${{ sets: 'Sets', mons: 'Pokémon', colls: 'Collections' }[on]}</h1><div class="headtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a><a href="#/colls" role="tab" aria-selected="${on === 'colls'}">Collections</a></div>`;
 // the Pokémon's own card, not a Trainer that mentions it (Charizard Spirit Link)
 function monPic(name, cards) {
   const own = new RegExp('(^|\\s)' + normName(name) + '( (ex|gx|v|vmax|vstar|star))?$'), pics = [...cards].reverse().filter(c => c.image);
@@ -889,7 +890,7 @@ function dressMons(box, max = 8) {
   });
 }
 async function viewMons(tok) {
-  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('mons')}
+  view.innerHTML = `${monTabs('mons')}
     <input class="field" id="q" type="search" placeholder="Name or number, e.g. Gengar" autocomplete="off" aria-label="Find a Pokémon by name or Pokédex number">
     <div id="monlist"><p class="loading">Loading Pokédex…</p></div>`;
   const dex = await getDex();
@@ -1013,7 +1014,7 @@ async function viewMon(n, tok) {
 // tabs: one highlight sits under the active option and slides when it changes. Each tab group remembers where its
 // highlight was, so it still slides when the screen redraws (Sets to Pokémon, chart ranges, binder sizes, bottom menu)
 const thumbAt = new Map();
-const TRACKS = [['.fseg,.segtabs,.pc-ranges,.pc-vtabs', ':scope>[aria-pressed=true],:scope>[aria-selected=true]', 'seg-thumb'], ['.tabbar', ':scope>a.on', 'nav-glow']];
+const TRACKS = [['.fseg,.headtabs,.pc-ranges,.pc-vtabs', ':scope>[aria-pressed=true],:scope>[aria-selected=true]', 'seg-thumb'], ['.tabbar', ':scope>a.on', 'nav-glow']];
 // only touch the class when it changes: setting it again still counts as a change, which woke the watcher below,
 // which placed the highlights again, every frame, forever (a forced layout on every frame the app was open)
 const mark = (track, on) => { if (track.classList.contains('has-thumb') !== on) track.classList.toggle('has-thumb', on); };
@@ -1226,7 +1227,7 @@ const setCovers = list => `<div class="strip">${list.map(([id, s]) => { const m 
 /* ---------- all sets ---------- */
 const seriesOpen = new Map(); // series you opened or closed, kept while the app is open
 async function viewSets(tok) {
-  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('sets')}
+  view.innerHTML = `${monTabs('sets')}
     <input class="field" id="q" type="search" placeholder="Find a set, e.g. Surging Sparks" autocomplete="off" aria-label="Find a set">
     <div id="serieslist"><p class="loading">Loading sets…</p></div>`;
   const series = await getSeriesFull();
@@ -1273,7 +1274,7 @@ function drawAddBar(here) {
 }
 async function viewColls(tok) {
   const all = collList();
-  view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('colls')}
+  view.innerHTML = `${monTabs('colls')}
     <form class="newcoll" id="newcoll"><input class="field plain" name="name" maxlength="40" placeholder="Name it, e.g. Pink Pokémon" aria-label="Name a new collection" autocomplete="off" required><button class="btn pri">Create</button></form>
     ${all.length ? `<div class="sec"><h2>Your collections</h2><span class="small">${all.length}</span></div><div class="covergrid">${all.map(collTile).join('')}</div>`
       : `<div class="hint"><div><b>Make a collection of your own</b><br>Group cards any way you like, such as Pink Pokémon or one artist's work. Copies you add are kept apart from their sets, so they never tick off a card or count toward a master set.</div></div>`}`;
@@ -1924,13 +1925,11 @@ function searchIdle() {
 }
 async function viewSearch(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Search</h1></div>
-    <form id="sf" class="srow"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Mew ex" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Card name"><button type="button" class="iconbtn scanbtn" id="scan" aria-label="Scan a card with your camera" title="Scan a card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8.5" y="7" width="7" height="10" rx="1.2"/></svg></button></form>
-    ${S.seen?.scanHint ? '' : `<button class="scancta" id="scancta"><b>Price check a card with your camera</b><span>Scan it in a store, even if you don't know the set.</span></button>`}<div id="sidle"></div><div class="grid" id="sres"></div>`;
+    <form id="sf"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Mew ex" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Card name"></form>
+    <div id="sidle"></div><div class="grid" id="sres"></div>`;
   getDex().then(() => { if (tok === routeToken) $('#sidle').innerHTML = searchIdle(); });
-  const idle = on => { $('#sidle').hidden = !on; $('#scancta') && ($('#scancta').hidden = !on); };
+  const idle = on => { $('#sidle').hidden = !on; };
   let last = '';
-  $('#scan').onclick = () => openScanner();
-  $('#scancta') && ($('#scancta').onclick = () => { (S.seen ||= {}).scanHint = 1; save(); openScanner(); });
   const run = async q => {
     last = q; idle(q.length < 2);
     if (q.length < 2) { $('#sres').innerHTML = ''; return; }
@@ -1951,7 +1950,7 @@ async function viewSearch(tok) {
 }
 
 /* ---------- scan a card with the camera ---------- */
-// reads the card's name and collector number on the phone (Tesseract, bundled in ocr/), then matches them to the card database
+// knows a card by its picture (scan/). If that isn't clear it reads the name and number (Tesseract, bundled in ocr/), which only loads when needed
 let ocrWorker = null;
 function loadScript(src) { return new Promise((ok, bad) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => bad(new Error('Could not load the text reader')); document.head.appendChild(s); }); }
 async function getOcr(onProg) {
@@ -2054,6 +2053,68 @@ async function findScanned(nameText, numInfo, allText, canvas) {
     .sort((a, b) => b.score - a.score || b.o - a.o);
   return (canvas ? await rankByLook(list.slice(0, 150), canvas) : list).slice(0, 24);
 }
+// ---- knowing a card by its picture ----
+// scan/ holds a small fingerprint of every card (scripts/build-scan-index.py makes it). The camera picture gets the same
+// treatment and the nearest fingerprint wins, so there's nothing to read and glare or shop lighting barely matters.
+const FP_W = 16, FP_H = 22, FP_N = FP_W * FP_H * 3;
+let scanIndexP = null;
+const scanIndex = () => scanIndexP ||= (async () => {
+  const [meta, raw] = await Promise.all([fetch('scan/cards.json').then(r => r.ok ? r.json() : Promise.reject()), fetch('scan/cards.bin').then(r => r.ok ? r.arrayBuffer() : Promise.reject())]);
+  const K = meta.k, marks = new Int8Array(raw, FP_N * 4 * (K + 1)), n = marks.length / K;
+  if (n !== meta.cards.length) throw new Error('index mismatch');
+  return { K, n, cards: meta.cards, mean: new Float32Array(raw, 0, FP_N), basis: new Float32Array(raw, FP_N * 4, K * FP_N), marks };
+})().catch(e => { scanIndexP = null; throw e; });
+// running totals of the picture, so the average of any patch is four look-ups
+function sumsOf(src, sx = 0, sy = 0, sw = src.width, sh = src.height) {
+  const W = 180, H = Math.round(180 * sh / sw), c = sumsOf.c ||= document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'medium'; g.drawImage(src, sx, sy, sw, sh, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, t = new Float64Array((W + 1) * (H + 1) * 3);
+  for (let y = 0; y < H; y++) for (let ch = 0; ch < 3; ch++) { let run = 0; for (let x = 0; x < W; x++) { run += px[(y * W + x) * 4 + ch]; t[((y + 1) * (W + 1) + x + 1) * 3 + ch] = t[(y * (W + 1) + x + 1) * 3 + ch] + run; } }
+  return { W, H, t };
+}
+// 16 x 22 averages of one crop, each compared with its surroundings, then squeezed to K numbers. Same steps as the script
+const fpA = new Float32Array(FP_N), fpD = new Float32Array(FP_N);
+function fingerprint(ix, im, x0, y0, w, h) {
+  const { W, H, t } = im, cx = v => Math.max(0, Math.min(W, Math.round(v))), cy = v => Math.max(0, Math.min(H, Math.round(v))), R = 2;
+  for (let j = 0; j < FP_H; j++) { const a = Math.min(H - 1, cy(y0 + h * j / FP_H)), b = Math.max(a + 1, cy(y0 + h * (j + 1) / FP_H));
+    for (let i = 0; i < FP_W; i++) { const l = Math.min(W - 1, cx(x0 + w * i / FP_W)), r = Math.max(l + 1, cx(x0 + w * (i + 1) / FP_W)), area = (r - l) * (b - a);
+      for (let ch = 0; ch < 3; ch++) fpA[(j * FP_W + i) * 3 + ch] = (t[(b * (W + 1) + r) * 3 + ch] - t[(a * (W + 1) + r) * 3 + ch] - t[(b * (W + 1) + l) * 3 + ch] + t[(a * (W + 1) + l) * 3 + ch]) / area; } }
+  let len = 0; const n = (2 * R + 1) ** 2, m = [0, 0, 0], q = [0, 0, 0];
+  for (let j = 0; j < FP_H; j++) for (let i = 0; i < FP_W; i++) {
+    m.fill(0); q.fill(0);
+    for (let v = -R; v <= R; v++) { const jj = Math.max(0, Math.min(FP_H - 1, j + v)); for (let u = -R; u <= R; u++) { const k = (jj * FP_W + Math.max(0, Math.min(FP_W - 1, i + u))) * 3; for (let ch = 0; ch < 3; ch++) { const p = fpA[k + ch]; m[ch] += p; q[ch] += p * p; } } }
+    let sd = 0; for (let ch = 0; ch < 3; ch++) { m[ch] /= n; sd += Math.max(0, q[ch] / n - m[ch] * m[ch]); } sd = Math.sqrt(sd / 3) + 8;
+    for (let ch = 0; ch < 3; ch++) { const d = Math.max(-2, Math.min(2, (fpA[(j * FP_W + i) * 3 + ch] - m[ch]) / sd)); fpD[ch * FP_W * FP_H + j * FP_W + i] = d; len += d * d; }
+  }
+  len = Math.sqrt(len) || 1; for (let i = 0; i < FP_N; i++) fpD[i] = fpD[i] / len - ix.mean[i];
+  const out = new Float32Array(ix.K); let o = 0;
+  for (let k = 0; k < ix.K; k++) { let a = 0; const at = k * FP_N; for (let i = 0; i < FP_N; i++) a += ix.basis[at + i] * fpD[i]; out[k] = a; o += a * a; }
+  o = Math.sqrt(o) * 127 || 1; for (let k = 0; k < ix.K; k++) out[k] /= o;
+  return out;
+}
+// the cards that look most like what's in the frame. The card never sits exactly in it, so try nearby crops, then home in
+function lookUp(ix, im) {
+  const { K, n, marks } = ix, best = new Float32Array(n).fill(-1), at = new Uint8Array(n), crops = [];
+  for (const z of [.82, .885, .95]) for (const dx of [-.035, 0, .035]) for (const dy of [-.03, 0, .03]) crops.push([z, dx, dy]);
+  const take = ([z, dx, dy]) => { const w = im.W * z, h = w * 88 / 63; return fingerprint(ix, im, (im.W - w) / 2 + dx * im.W, (im.H - h) / 2 + dy * im.H, w, h); };
+  // the first 32 numbers carry most of the picture: use them to drop the thousands that are nothing like it, then compare the rest in full
+  const prints = crops.map(take), rough = new Float32Array(n).fill(-1);
+  for (const f of prints) for (let i = 0, p = 0; i < n; i++, p += K) { let a = 0; for (let k = 0; k < 32; k++) a += f[k] * marks[p + k]; if (a > rough[i]) rough[i] = a; }
+  const bar = Float32Array.from(rough).sort()[Math.max(0, n - 1200)];
+  for (let i = 0; i < n; i++) if (rough[i] >= bar) prints.forEach((f, ci) => { const p = i * K; let a = 0; for (let k = 0; k < K; k++) a += f[k] * marks[p + k]; if (a > best[i]) { best[i] = a; at[i] = ci; } });
+  const short = []; let floor = -1;
+  for (let i = 0; i < n; i++) if (best[i] > floor) { short.push(i); if (short.length > 120) { short.sort((a, b) => best[b] - best[a]); short.length = 40; floor = best[short[39]]; } }
+  short.sort((a, b) => best[b] - best[a]); short.length = Math.min(short.length, 40);
+  for (const ci of new Set(short.slice(0, 6).map(i => at[i]))) { const [z, dx, dy] = crops[ci];
+    for (const a of [-.022, 0, .022]) for (const b of [-.017, 0, .017]) for (const c of [-.015, 0, .015]) { const f = take([z + a, dx + b, dy + c]); for (const i of short) { let v = 0; const p = i * K; for (let k = 0; k < K; k++) v += f[k] * marks[p + k]; if (v > best[i]) best[i] = v; } } }
+  short.sort((a, b) => best[b] - best[a]);
+  // printings that share the same art can't be told apart by looking: keep them together, and measure the lead over the next different picture
+  const same = i => { let v = 0; for (let k = 0; k < K; k++) v += marks[i * K + k] * marks[short[0] * K + k]; return v / 16129 > .88; };
+  const twins = short.filter(i => i === short[0] || (same(i) && best[i] > best[short[0]] - .08)), next = short.find(i => !twins.includes(i));
+  const list = short.slice(0, 24).map(i => { const [id, serie, sid, no, name] = ix.cards[i]; return { id, name, localId: no, image: `https://assets.tcgdex.net/en/${serie}/${sid}/${no}`, look: best[i], twin: twins.includes(i) }; });
+  return { list, score: best[short[0]], lead: best[short[0]] - (next == null ? 0 : best[next]), twins: twins.length };
+}
+const plain = m => m.score > .8 && m.lead > .08, likely = m => m.score > .72 && m.lead > .05;
 async function readCard(canvas, onProg) {
   const w = await getOcr(onProg);
   const W = canvas.width, H = canvas.height;
@@ -2074,9 +2135,18 @@ async function readCard(canvas, onProg) {
 }
 // the scanner fills the screen: point, tap, and the card comes back with its price, ready for the next one
 let scanner = null;
+// reprints with the same art: the small print says which one this is
+async function pickTwin(canvas, twins) {
+  const w = await getOcr(), W = canvas.width, H = canvas.height; let num = null;
+  for (const [x, y, ww, k] of [[0, .82, 1, 2.4], [0, .87, .5, 4], [.5, .87, .5, 4]]) { num = parseNumber((await w.recognize(strip(canvas, W * x, H * y, W * ww, H * (.99 - y), k))).data.text); if (num) break; }
+  if (!num) return null;
+  const idx = await setIndex(), total = parseInt(num.total, 10);
+  const fits = twins.filter(c => normNum(c.localId) === normNum(num.num));
+  return fits.find(c => idx[cardSetId(c)]?.official === total) || (fits.length === 1 ? fits[0] : null);
+}
 function openScanner() {
   if (scanner) return;
-  const el = document.createElement('div'); el.className = 'scan'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Scan a card');
+  const back = document.activeElement, el = document.createElement('div'); el.className = 'scan'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Scan a card');
   el.innerHTML = `<div class="scanview"><video playsinline muted autoplay></video><div class="scanframe" aria-hidden="true"><i><canvas hidden></canvas><b></b></i></div></div>
     <div class="scan-top"><button class="iconbtn" data-x aria-label="Close the scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <p class="scanmsg" role="status">Starting camera…</p>
@@ -2087,7 +2157,7 @@ function openScanner() {
     <section class="scan-res" aria-live="polite" hidden></section>`;
   sheet.before(el); document.body.style.overflow = 'hidden';
   const $s = q => el.querySelector(q), vid = $s('video'), msg = $s('.scanmsg'), res = $s('.scan-res'), shot = $s('.scanframe canvas'), shutter = $s('.shutter');
-  let stream = null, turn = 0, list = [], fx = null, read = { name: '', no: '' };
+  let stream = null, turn = 0, watch = 0, seenLast = null, gone = 0, readyAt = 0, list = [], fx = null, read = { name: '', no: '' };
   const say = t => { msg.textContent = t; };
   const stop = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; vid.srcObject = null; shutter.disabled = true; };
   const start = async () => {
@@ -2096,22 +2166,23 @@ function openScanner() {
       if (!scanner || document.hidden || stream) { st.getTracks().forEach(t => t.stop()); return; }
       stream = st; vid.srcObject = st; await vid.play().catch(() => {});
       const torch = !!st.getVideoTracks()[0]?.getCapabilities?.().torch; $s('[data-torch]').hidden = !torch; $s('[data-torch]').setAttribute('aria-pressed', 'false');
-      shutter.disabled = false; el.classList.remove('nocam'); if (!el.dataset.state) say('Line the card up with the frame');
+      shutter.disabled = false; el.classList.remove('nocam'); if (!el.dataset.state) say('Hold a card in the frame');
     } catch { if (scanner) { el.classList.add('nocam'); if (!el.dataset.state) say('No camera. Choose a photo or type the card in.'); } }
   };
   // back to a live camera, ready for the next card
-  const ready = () => { turn++; delete el.dataset.state; res.hidden = true; res.innerHTML = ''; shot.hidden = true; shutter.disabled = !stream; say(stream ? 'Line the card up with the frame' : 'No camera. Choose a photo or type the card in.'); };
+  const ready = () => { turn++; gone = 0; readyAt = performance.now() + 550; // the frame is still sliding back
+    delete el.dataset.state; res.hidden = true; res.innerHTML = ''; shot.hidden = true; shutter.disabled = !stream; say(stream ? 'Hold a card in the frame' : 'No camera. Choose a photo or type the card in.'); };
   const fixForm = open => `<form class="scanfix" ${open ? '' : 'hidden'}><input class="field nosrch" name="n" value="${esc(read.name)}" placeholder="Card name" aria-label="Card name" autocomplete="off"><input class="field nosrch" name="no" value="${esc(read.no)}" placeholder="Number, e.g. 58/102" aria-label="Card number" autocomplete="off"><button class="btn pri">Find it</button></form>`;
   const panel = html => { el.dataset.state = 'done'; res.innerHTML = html; res.hidden = false; res.scrollTop = 0; };
   const typeIt = () => { turn++; list = []; say('Type what you can read'); panel(`<h2>Find it by hand</h2><p class="small">The number is in a bottom corner. The name alone works too.</p>${fixForm(true)}<div class="scan-acts"><button class="btn" data-next>Back to the camera</button></div>`); if (matchMedia('(hover:hover)').matches) res.querySelector('input').focus(); };
   // the match, big enough to check against the card in your hand, with what each version is worth
   const show = async k => {
-    const c = list[k], my = ++turn, owned = () => Object.values(S.cards[c.id] || {}).reduce((a, q) => a + q, 0), sure = k === 0 && (c.look == null ? c.score >= 1.4 : c.look > .6 || c.score >= 2.6);
-    say(sure ? 'Found it' : 'Is this the one?');
+    const c = list[k], my = ++turn, owned = () => Object.values(S.cards[c.id] || {}).reduce((a, q) => a + q, 0), sure = k === 0 && (c.sure != null ? c.sure : c.look == null ? c.score >= 1.4 : c.look > .6 || c.score >= 2.6);
+    say(sure ? 'Found it' : c.reprint ? 'Which printing is it?' : 'Is this the one?');
     panel(`<div class="scan-hit"><button class="scan-card" data-open aria-label="${esc(c.name)}, details">${artImg(c.image, 'high')}<span class="noimg">${esc(c.name)}</span></button>
         <div class="scan-info"><h2>${esc(c.name)}</h2><p class="small">${esc(c.setName)} · <span class="num">${esc(c.localId)}</span></p><div class="scan-prices"><p class="small">Getting prices…</p></div></div></div>
       <div class="scan-acts"><button class="btn pri" data-next>Scan next</button><button class="btn" data-open>Details</button></div>
-      ${list.length > 1 ? `<p class="small scan-or">${sure ? 'Not it? Other matches' : 'Tap the one in your hand'}</p><div class="strip">${list.map((x, i) => `<button class="rc-card" data-k="${i}" aria-pressed="${i === k}" aria-label="${esc(x.name)}, ${esc(x.setName)} ${esc(x.localId)}">${artImg(x.image)}<span class="noimg">${esc(x.name)}</span></button>`).join('')}</div>` : ''}
+      ${list.length > 1 ? `<p class="small scan-or">${sure ? 'Not it? Other matches' : c.reprint ? 'Same art, more than one printing. Check the number' : 'Tap the one in your hand'}</p><div class="strip">${list.map((x, i) => `<button class="rc-card" data-k="${i}" aria-pressed="${i === k}" aria-label="${esc(x.name)}, ${esc(x.setName)} ${esc(x.localId)}">${artImg(x.image)}<span class="noimg">${esc(x.name)}</span></button>`).join('')}</div>` : ''}
       <button class="linkbtn" data-fix>Wrong card? Type it in</button>${fixForm(false)}`);
     const strip = res.querySelector('.strip'), on = strip?.querySelector('[aria-pressed=true]'); if (on) strip.scrollLeft = on.offsetLeft - 24;
     fx ||= await getFx(); const d = await getCard(c.id).catch(() => null);
@@ -2135,21 +2206,34 @@ function openScanner() {
     const my = ++turn; shutter.disabled = true; res.hidden = true; el.dataset.state = 'busy';
     shot.width = canvas.width; shot.height = canvas.height; shot.getContext('2d').drawImage(canvas, 0, 0); shot.hidden = false; say('Reading the card…');
     try {
+      // by its picture first: right away, and it doesn't care about glare or fancy lettering
+      const ix = await scanIndex().catch(() => null), m = ix && lookUp(ix, sumsOf(canvas)), idx = m && await setIndex().catch(() => null);
+      if (my !== turn || !scanner) return;
+      const seen = m && idx ? m.list.map(c => ({ ...c, setId: cardSetId(c), score: 2 * c.look })).filter(c => idx[c.setId]).map(c => ({ ...c, setName: idx[c.setId].name, o: idx[c.setId].o })) : [];
+      read = { name: '', no: '' };
+      if (seen.length && likely(m)) {
+        const twins = seen.filter(c => c.twin), pick = twins.length > 1 ? await pickTwin(canvas, twins).catch(() => null) : seen[0];
+        if (my !== turn || !scanner) return;
+        const first = pick || seen[0]; seenLast = first.id;
+        return found([{ ...first, sure: !!pick && plain(m), reprint: !pick }, ...seen.filter(c => c.id !== first.id && (c.twin || c.look > m.score - .2))]);
+      }
       const r = await readCard(canvas, (s, p) => { if (my === turn) say(/load|init/i.test(s) ? `Getting ready${p ? ' ' + Math.round(p * 100) + '%' : ''}, first scan only` : 'Reading the card…'); });
       if (my !== turn || !scanner) return;
       const num = parseNumber(r.bottom) || parseNumber(r.name); read = { name: cleanName(r.name), no: num ? num.num + (num.total ? '/' + num.total : '') : '' };
       say('Finding a match…');
       const l = await findScanned(r.name, num, r.bottom, canvas);
-      if (my === turn && scanner) found(l);
+      if (my !== turn || !scanner) return;
+      // nothing readable either: offer the nearest pictures rather than a dead end
+      found(l.length ? l : m && m.score > .66 ? seen.slice(0, 12) : []); seenLast = list[0]?.id || null;
     } catch (e) { if (my !== turn || !scanner) return; read = { name: '', no: '' }; found([]); }
   };
-  const close = () => { if (!scanner) return; scanner = null; turn++; stop(); document.removeEventListener('visibilitychange', seen); if (sheet.hidden) document.body.style.overflow = ''; el.classList.add('out'); setTimeout(() => el.remove(), 220); $('#scan')?.focus({ preventScroll: true }); };
+  const close = () => { if (!scanner) return; scanner = null; turn++; stop(); clearTimeout(watch); document.removeEventListener('visibilitychange', seen); if (sheet.hidden) document.body.style.overflow = ''; el.classList.add('out'); setTimeout(() => el.remove(), 220); back?.focus?.({ preventScroll: true }); if (edits !== editsAt) redrawInPlace(); };
   // never leave the camera on behind a locked screen or another app
   const seen = () => { if (document.hidden) stop(); else if (!stream) start(); };
   document.addEventListener('visibilitychange', seen);
+  const editsAt = edits;
   scanner = { close, back: () => { if (history.state?.scan) history.back(); else close(); }, el };
-  shutter.onclick = () => {
-    if (!vid.videoWidth) return;
+  const frame = () => {
     // map the on-screen frame onto the video picture (the video fills its box, cropped like object-fit: cover)
     const box = $s('.scanview').getBoundingClientRect(), fr = $s('.scanframe i').getBoundingClientRect();
     const k = Math.max(box.width / vid.videoWidth, box.height / vid.videoHeight);
@@ -2157,10 +2241,29 @@ function openScanner() {
     const mx = fr.width * 0.06, my = fr.height * 0.04; // a little extra around the frame
     let sx = (fr.left - box.left + ox - mx) / k, sy = (fr.top - box.top + oy - my) / k, sw = (fr.width + 2 * mx) / k, sh = (fr.height + 2 * my) / k;
     sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(sw, vid.videoWidth - sx); sh = Math.min(sh, vid.videoHeight - sy);
-    const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
-    c.getContext('2d').drawImage(vid, sx, sy, sw, sh, 0, 0, c.width, c.height);
-    if (navigator.vibrate) navigator.vibrate(10);
-    run(c);
+    return [sx, sy, sw, sh];
+  };
+  const grab = () => { const [x, y, w, h] = frame(), c = document.createElement('canvas'); c.width = Math.round(w); c.height = Math.round(h); c.getContext('2d').drawImage(vid, x, y, w, h, 0, 0, c.width, c.height); return c; };
+  shutter.onclick = () => { if (!vid.videoWidth) return; if (navigator.vibrate) navigator.vibrate(10); run(grab()); };
+  // hold a card in the frame and it's recognised without a tap: twice in a row, and plainly ahead of every other picture.
+  // The card you just scanned has to leave the frame before it counts again
+  const look = async () => {
+    const ix = await scanIndex().catch(() => null); if (!ix) return;
+    let last = null;
+    const step = () => {
+      if (!scanner || scanner.el !== el) return;
+      let wait = 260;
+      if (stream && vid.videoWidth && !el.dataset.state && !document.hidden && sheet.hidden && performance.now() > readyAt) {
+        const t = performance.now(), m = lookUp(ix, sumsOf(vid, ...frame())), top = plain(m) ? m.list[0].id : null;
+        const isTop = id => !!id && m.list.some(c => c.twin && c.id === id);
+        gone = isTop(seenLast) ? 0 : gone + 1; if (gone > 2) seenLast = null;
+        const again = top && isTop(last); last = top;
+        if (again && !isTop(seenLast)) { last = null; if (navigator.vibrate) navigator.vibrate(18); run(grab()); }
+        wait = Math.max(wait, (performance.now() - t) * 1.5); // slower phones look less often, so the picture stays smooth
+      }
+      watch = setTimeout(step, wait);
+    };
+    step();
   };
   $s('input[type=file]').onchange = async e => {
     const f = e.target.files?.[0]; e.target.value = ''; if (!f) return;
@@ -2192,9 +2295,9 @@ function openScanner() {
     else if ('torch' in b.dataset) { const on = b.getAttribute('aria-pressed') !== 'true'; stream?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: on }] }).then(() => b.setAttribute('aria-pressed', on), () => { b.hidden = true; }); }
   });
   try { history.pushState({ ...(history.state || {}), scan: 1 }, ''); } catch {}
-  getOcr().catch(() => {}); // start loading the reader while the camera opens
-  start(); $s('[data-x]').focus({ preventScroll: true });
+  start(); look(); $s('[data-x]').focus({ preventScroll: true });
 }
+document.querySelector('[data-scan]').onclick = () => openScanner();
 addEventListener('popstate', e => { if (scanner && !e.state?.scan) scanner.close(); else if (!scanner && e.state?.scan && !e.state.sheet) history.back(); });
 addEventListener('keydown', e => {
   if (!scanner || !sheet.hidden) return;
@@ -2292,61 +2395,71 @@ async function retryPending() {
 }
 
 /* ---------- settings ---------- */
+const settingsOpen = new Set(); // rows you've opened, kept while the app is open
 async function viewSettings(tok) {
   const fx = await getFx();
   if (tok !== routeToken) return;
   const nCards = Object.keys(S.cards).length;
+  const signedIn = cloud.status().signedIn, links = S.myShares?.length || 0, wash = Object.values(S.summaries).flatMap(x => x.top || []).sort((x, y) => (y.aud || y.v || 0) - (x.aud || x.v || 0))[0]?.image;
+  const ic = d => `<span class="si" aria-hidden="true"><svg viewBox="0 0 24 24">${d}</svg></span>`;
+  // a row that opens in place: what it is on the left, how it's set now on the right
+  const row = (id, icon, title, now, body, open) => `<details class="srw" id="${id}" ${open || settingsOpen.has(id) ? 'open' : ''}><summary>${ic(icon)}<b>${title}</b><span class="sv">${now}</span></summary><div class="sb">${body}</div></details>`;
   view.innerHTML = `<div class="hdr"><h1 class="title">Settings</h1></div>
-    <div class="panel"><h2>Import from Collectr</h2>
-      <p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
-      <div class="row"><label class="btn" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
-      <div id="impres"></div>
-      ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
-        <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}
+    <section class="scloud">${wash ? `<img class="scloud-wash" src="${esc(imgUrl(wash, 'low'))}" alt="" onerror="this.remove()">` : ''}<div id="cloudbox"></div></section>
+    <h2 class="sgh">Family and friends</h2>
+    <div class="sgroup">
+      ${row('hhrow', '<circle cx="9" cy="8.5" r="3.3"/><path d="M3 19.5c.4-3.6 2.8-5.5 6-5.5s5.600 1.900 6 5.500M15.500 5.600a3.300 3.300 0 0 1 0 5.800M17.500 14.400c2 .8 3.200 2.500 3.500 5.100"/>', 'Shared collection', '', '<div id="hhbox"></div>')}
+      ${row('sharerow', '<path d="M10 14a4.200 4.200 0 0 0 6 0l3-3a4.200 4.200 0 0 0-6-6l-1 1M14 10a4.200 4.200 0 0 0-6 0l-3 3a4.200 4.200 0 0 0 6 6l1-1"/>', 'Share links', links ? `${links} on` : 'None on', `<div id="sharebox">${sharesPanelHTML()}</div>`)}
     </div>
-    <div class="panel" id="cloudbox"></div>
-    <div class="panel" id="hhbox" hidden></div>
-    <div class="panel" id="sharebox">${sharesPanelHTML()}</div>
-    <div class="panel"><h2>Backup file</h2>
-      <p>${cloud.status().signedIn ? 'A file copy of your collection' : `Without cloud backup your collection (${nCards} cards) lives in this browser only. Download a copy now and then`}, to keep or to move to another device.</p>
-      <div class="row"><button class="btn pri" id="exp">Download backup</button><button class="btn" id="copyexp">Copy backup</button><label class="btn" for="impfile">Restore backup</label><input type="file" id="impfile" accept=".json,application/json" hidden></div>
-      <textarea class="out" id="expout" hidden readonly></textarea>
+    <h2 class="sgh">Your collection</h2>
+    <div class="sgroup">
+      ${row('improw', '<path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M4.500 19.500h15"/>', 'Import from Collectr', S.pending.length ? `${S.pending.length} waiting` : '', `<p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
+        <div class="row"><label class="btn pri" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
+        <div id="impres"></div>
+        ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
+          <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}`, S.pending.length)}
+      ${row('bakrow', '<path d="M5 4.500h11l3.500 3.500v11.500h-15v-15zM8 4.500v5h7v-5M8 19.500v-6h8v6"/>', 'Backup file', `${nCards.toLocaleString('en-AU')} ${nCards === 1 ? 'card' : 'cards'}`, `<p>${signedIn ? 'A file copy of your collection' : 'Without cloud backup your collection lives in this browser only. Download a copy now and then'}, to keep or to move to another device.</p>
+        <div class="row"><button class="btn pri" id="exp">Download</button><button class="btn" id="copyexp">Copy</button><label class="btn" for="impfile">Restore from a file</label><input type="file" id="impfile" accept=".json,application/json" hidden></div>
+        <textarea class="out" id="expout" hidden readonly></textarea>`)}
     </div>
-    <div class="panel"><h2>Prices</h2>
-      <div class="form">
-        <label>Price source<select id="src"><option value="tcgplayer">TCGplayer (US market, USD)</option><option value="cardmarket">Cardmarket (EU market, EUR)</option></select></label>
-        <label>Exchange rate, 1 USD in AUD<input type="number" id="fxo" step="0.0001" min="0.5" max="3" inputmode="decimal" placeholder="${fx.manual ? '' : fx.AUD.toFixed(4) + ' (live)'}" value="${esc(S.settings.fxOverride ?? '')}"></label>
-      </div>
-      <p class="note">No free source offers Australian prices. Values are US (or EU) market prices converted to AUD at the daily rate${fx.date ? ` (${esc(niceDate(fx.date))})` : ''}. Treat them as a guide. Use a card's manual price when you know the local value.</p>
+    <h2 class="sgh">Prices</h2>
+    <div class="sgroup">
+      <label class="srw srl">${ic('<path d="M12.500 3.500H20a.500.500 0 0 1 .500.500v7.500L11.800 20.200a1.500 1.500 0 0 1-2.100 0l-5.900-5.900a1.500 1.500 0 0 1 0-2.100z"/><circle cx="16" cy="8" r="1.300"/>')}<b>Price source</b><select id="src" class="sv"><option value="tcgplayer">TCGplayer, US</option><option value="cardmarket">Cardmarket, EU</option></select></label>
+      <label class="srw srl">${ic('<path d="M4 8.500h15l-3.500-3.500M20 15.500H5l3.500 3.500"/>')}<b>1 USD in AUD</b><input type="number" class="sv num" id="fxo" step="0.0001" min="0.5" max="3" inputmode="decimal" placeholder="${fx.manual ? 'Live rate' : fx.AUD.toFixed(4) + ' live'}" value="${esc(S.settings.fxOverride ?? '')}"></label>
     </div>
-    <div class="panel"><h2>Data</h2><p class="small">Card data and images: TCGdex. Exchange rates: Frankfurter. Not affiliated with or endorsed by The Pokémon Company.</p>
-      <div class="row"><button class="btn" id="clrcache">Clear cached card data</button><button class="btn" id="fpsbtn">${fpsMeter.on ? 'Hide' : 'Show'} frame meter</button></div>
-      <p class="small">Version ${BUILD}</p>
-      <div class="danger-zone"><p class="small">Removes every card, want and price you've entered from this device.</p><button class="btn danger" id="wipe">Delete my collection</button></div></div>`;
+    <p class="small sgn">No free source offers Australian prices, so values are US or EU market prices converted at the daily rate${fx.date ? ` (${esc(niceDate(fx.date))})` : ''}. Treat them as a guide, and set your own price on a card when you know the local value.</p>
+    <h2 class="sgh">App</h2>
+    <div class="sgroup">
+      <button class="srw srl" id="fpsbtn" role="switch" aria-checked="${!!fpsMeter.on}">${ic('<path d="M4.500 17a8.500 8.500 0 1 1 15 0M12 14l3.500-4.500"/><circle cx="12" cy="14.500" r="1.300"/>')}<b>Speed meter</b><i class="sw" aria-hidden="true"></i></button>
+      <button class="srw srl" id="clrcache">${ic('<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500v4h-4"/>')}<b>Reload card data</b><span class="sv">Keeps your cards</span></button>
+      ${row('wiperow', '<path d="M5 7h14M9.500 7V4.500h5V7M7 7l.800 12.500h8.400L17 7M10.300 10.500v5.500M13.700 10.500v5.500"/>', 'Delete my collection', '', '<p>Removes every card, want and price you\'ve entered from this device.</p><button class="btn danger" id="wipe">Delete my collection</button>')}
+    </div>
+    <p class="small sfoot"><img src="icons/icon.svg" alt="" width="34" height="34">Master Binder ${BUILD}<br>Card data and images from TCGdex, exchange rates from Frankfurter.<br>Not affiliated with or endorsed by The Pokémon Company.</p>`;
+  view.querySelectorAll('details.srw').forEach(d => d.addEventListener('toggle', () => settingsOpen[d.open ? 'add' : 'delete'](d.id)));
   $('#src').value = S.settings.source;
   $('#src').onchange = e => { S.settings.source = e.target.value; save(); toast('Price source saved'); };
   $('#fxo').onchange = e => { const v = parseFloat(e.target.value); S.settings.fxOverride = v > 0 ? v : null; save(); toast(v > 0 ? 'Manual rate saved' : 'Using live rate'); };
   const householdHTML = st => {
-    if (st.owner) return `<h3>Shared collection</h3><p class="small">You're using ${esc(st.ownerEmail || 'someone else')}'s collection. Changes either of you make show up for both.</p>
+    if (st.owner) return `<p>You're using ${esc(st.ownerEmail || 'someone else')}'s collection. Changes either of you make show up for both.</p>
       <div class="row"><button class="btn ghost" data-leave>Leave shared collection</button></div>`;
     const list = st.members.map(m => `<li><span>${esc(m.email)}</span><span class="small">${m.joined ? 'Joined' : 'Invited'}</span><button class="btn ghost" data-rm="${esc(m.email)}">Remove</button></li>`).join('');
-    return `<h3>Share this collection</h3><p class="small">Let someone in your household see and tick off this collection from their own login, on their own phone.</p>
+    return `<p>Let someone in your household see and tick off this collection from their own login, on their own phone.</p>
       ${list ? `<ul class="hhlist">${list}</ul>` : ''}
       <form class="form"><label>Their email<input type="email" name="email" required autocomplete="off" inputmode="email" placeholder="name@example.com"></label><button class="btn">Invite</button></form><p class="small" id="hhmsg"></p>`;
   };
   const renderCloud = () => {
     const box = $('#cloudbox'); if (!box) return;
     const st = cloud.status(); if (!st.signedIn) renderHousehold(null);
-    if (!st.enabled) { box.innerHTML = `<h2>Cloud backup</h2><p class="small">Not set up yet. Once it is, sign in here to back up and sync your collection.</p>`; return; }
+    if (!st.enabled) { box.innerHTML = `<h2>Cloud backup</h2><p>Not set up yet. Once it is, sign in here to back up and sync your collection.</p>`; return; }
     if (!st.signedIn) {
-      box.innerHTML = `<h2>Cloud backup</h2><p>Sign in to back up your collection and sync it across devices. We'll email you a sign-in link, so there's no password.</p>
+      box.innerHTML = `<p class="sstate off">Only on this device</p><h2>Back up your collection</h2><p>Sign in and it's saved and synced across your devices. We'll email you a link, so there's no password.</p>
         <form class="form" id="cloudform"><label>Email<input type="email" name="email" required autocomplete="email" inputmode="email" placeholder="you@example.com"></label><button class="btn pri">Email me a sign-in link</button></form><p class="small" id="cloudmsg"></p>`;
       $('#cloudform').onsubmit = async e => { e.preventDefault(); const b = e.target.querySelector('button'), m = $('#cloudmsg'); b.disabled = true; try { await cloud.sendLink(new FormData(e.target).get('email').trim()); m.textContent = 'Check your email and tap the link on this device. It opens the app signed in.'; } catch (err) { m.textContent = err.message; b.disabled = false; } };
       return;
     }
     const when = st.at ? new Date(st.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not yet';
-    box.innerHTML = `<h2>Cloud backup</h2><p>${st.state === 'syncing' ? 'Syncing…' : st.state === 'error' ? `<span style="color:var(--down)">Last sync failed: ${esc(st.lastErr)}</span>` : `On. Last synced ${esc(when)}.`}</p>
-      <p class="small">Signed in${st.email ? ' as ' + esc(st.email) : ''}. Changes sync a few seconds after you make them.</p>
+    box.innerHTML = `<p class="sstate ${st.state === 'error' ? 'bad' : 'on'}">${st.state === 'syncing' ? 'Syncing…' : st.state === 'error' ? 'Last sync failed' : 'Backed up'}</p><h2>${st.state === 'error' ? 'Your latest changes aren\'t backed up yet' : `${nCards.toLocaleString('en-AU')} ${nCards === 1 ? 'card' : 'cards'} safe in the cloud`}</h2>
+      <p>${st.state === 'error' ? esc(st.lastErr) + '. ' : ''}Last synced ${esc(when)}${st.email ? `, signed in as ${esc(st.email)}` : ''}.</p>
       <div class="row"><button class="btn" id="syncnow">Sync now</button><button class="btn ghost" id="signout">Sign out</button></div>`;
     $('#syncnow').onclick = () => cloud.pull();
     $('#signout').onclick = e => { if (e.target.dataset.sure) { cloud.signOut(); renderCloud(); toast('Signed out. Your collection stays on this phone.'); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to sign out'; } };
@@ -2356,7 +2469,8 @@ async function viewSettings(tok) {
   const renderHousehold = st => {
     const hb = $('#hhbox'); if (!hb) return;
     const html = st?.signedIn ? householdHTML(st) : '';
-    hb.hidden = !html; if (hb.dataset.html === html) return; hb.dataset.html = html; hb.innerHTML = html;
+    $('#hhrow').hidden = !html; if (html) $('#hhrow .sv').textContent = st.owner ? 'Joined' : st.members.length ? `${st.members.length + 1} people` : 'Just you';
+    if (hb.dataset.html === html) return; hb.dataset.html = html; hb.innerHTML = html;
     hb.onclick = async e => {
       const b = e.target.closest('button'); if (!b || b.closest('form')) return;
       if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = b.dataset.leave != null ? 'Tap again to leave' : 'Tap again to remove'; return; }
@@ -2410,8 +2524,8 @@ async function viewSettings(tok) {
   $('#retry') && ($('#retry').onclick = async e => { e.target.disabled = true; const n = await retryPending().catch(() => 0); toast(n ? `Matched ${n} more rows` : 'Still no match. Try again in a few days.'); route(); });
   $('#showpend') && ($('#showpend').onclick = () => { $('#pendlist').innerHTML = `<div class="scroll"><table class="res stack"><thead><tr><th>Set</th><th>Card</th><th>No.</th><th>Version</th><th>Qty</th></tr></thead><tbody>${S.pending.map(u => `<tr><td data-l="Set">${esc(u.setName)}</td><td data-l="Card">${esc(u.name)}</td><td data-l="No." class="num">${esc(u.num)}</td><td data-l="Version">${esc(u.vari)}</td><td data-l="Qty" class="num">${u.q}</td></tr>`).join('')}</tbody></table></div>`; });
   $('#droppend') && ($('#droppend').onclick = e => { if (e.target.dataset.sure) { S.pending = []; save(); route(); } else { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to discard'; } });
-  $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Cache cleared'); };
-  $('#fpsbtn').onclick = e => { fpsMeter.toggle(); e.target.textContent = (fpsMeter.on ? 'Hide' : 'Show') + ' frame meter'; };
+  $('#clrcache').onclick = async () => { await idb.clear(); mem.clear(); toast('Card data will load fresh'); };
+  $('#fpsbtn').onclick = e => { fpsMeter.toggle(); e.currentTarget.setAttribute('aria-checked', !!fpsMeter.on); };
   let wipeT;
   $('#wipe').onclick = e => {
     const b = e.currentTarget;

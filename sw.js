@@ -1,11 +1,11 @@
 // Master Binder service worker: the app opens straight from its cache, even on a weak signal, and checks for a newer
 // version in the background. Card images are cached as you browse.
-const SHELL = 'mb-shell-v32', IMG = 'mb-img-v1', FONT = 'mb-font-v1';
+const SHELL = 'mb-shell-v33', IMG = 'mb-img-v1', FONT = 'mb-font-v1', SCAN = 'mb-scan-v1';
 const FILES = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'app.js', 'manifest.webmanifest', 'pokedex.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 // the files that make up a version of the app: these are swapped together, never one at a time
 const CORE = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'app.js', 'manifest.webmanifest', 'pokedex.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![SHELL, IMG, FONT].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![SHELL, IMG, FONT, SCAN].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 async function trim(name, max) { const c = await caches.open(name); const ks = await c.keys(); for (let i = 0; i < ks.length - max; i++) await c.delete(ks[i]); }
 
 // fetch every core file fresh (skipping GitHub Pages' 10 minute HTTP cache); if any changed and all arrived,
@@ -38,6 +38,11 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   if (u.origin === location.origin) {
     if (u.pathname.endsWith('/share.html') || u.pathname.endsWith('/sw.js')) return; // share links always come from the server
+    // the scanner's picture index is large and changes rarely: use the saved copy, and check for new cards behind it
+    if (u.pathname.includes('/scan/')) {
+      e.respondWith(caches.open(SCAN).then(async c => { const hit = await c.match(e.request); const net = fetch(e.request, { cache: 'no-cache' }).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }); if (hit) { net.catch(() => {}); return hit; } return net; }));
+      return;
+    }
     // cache first, so the app opens instantly; the network only fills in what isn't cached yet
     e.respondWith((async () => {
       const c = await caches.open(SHELL);
