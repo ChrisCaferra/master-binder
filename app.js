@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v27'; // keep in step with the cache name in sw.js
+const BUILD = 'v30'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -355,7 +355,7 @@ function drawPriceChart(box, cardId, priced, d, fx, pc) {
       ${cmRow && (cmRow[0] || cmRow[1]) ? `<div class="pc-stats"><div><span>Cardmarket 7d avg</span><b class="num">${cmRow[0] ? aud(eurAud(cmRow[0])) : '–'}</b></div><div><span>Cardmarket 30d avg</span><b class="num">${cmRow[1] ? aud(eurAud(cmRow[1])) : '–'}</b></div></div>` : ''}</div>`}`;
   box.onclick = e => {
     const v = e.target.closest('[data-pcv]'), r = e.target.closest('[data-pcr]');
-    if (v) { pc.v = v.dataset.pcv; drawPriceChart(box, cardId, priced, d, fx, pc); }
+    if (v) { pc.v = v.dataset.pcv; drawPriceChart(box, cardId, priced, d, fx, pc); pc.show?.(); }
     if (r) { pc.range = r.dataset.pcr; drawPriceChart(box, cardId, priced, d, fx, pc); }
   };
   const plot = $('#pc-plot'); if (!plot || pts.length < 2) return;
@@ -583,70 +583,231 @@ function sharesPanelHTML() {
     <p class="small" style="margin-top:8px">To share one set, open it and tap ⋯.</p>`;
 }
 
-/* ---------- binder page view: the set laid out in pockets, in order ---------- */
+
+/* ---------- the binder itself: a cover you open and pages you turn ---------- */
 const POCKETS = { 4: [2, 2], 9: [3, 3], 12: [4, 3] };
 const binderUI = (() => { try { return Object.assign({ size: 9, mode: 'master' }, JSON.parse(localStorage.getItem('mb-binder') || '{}')); } catch { return { size: 9, mode: 'master' }; } })();
+let binderAt = null; // { id, page }: the binder you have open, so a sync or a closed card brings you back to the same page
+// a set's cover: its own card art as the material, the logo stamped on it, and your best card in the front window
+function binderCover(id, name, logo, sum, { small, wash } = {}) {
+  const src = setLogoSrc(id, logo), art = sum?.top?.[0]?.image, r = sum?.master?.[1] ? sum.master : sum?.base?.[1] ? sum.base : null;
+  const p = r ? pct(r[0], r[1]) : 0, done = !!(sum?.master?.[1] && sum.master[0] >= sum.master[1]);
+  return `<span class="cover ${done ? 'done' : ''} ${small ? 'sm' : ''}">
+    ${art || wash ? `<img class="cv-wash" src="${esc(imgUrl(art || wash, 'low'))}" alt="" onerror="this.remove()">` : ''}
+    <span class="logo cv-logo">${src ? `<img src="${esc(src)}" alt="" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}<span class="ph" data-name="${esc(name)}" ${src ? 'hidden' : ''}>${esc(name)}</span></span>
+    <span class="cv-window">${art ? `<img src="${esc(imgUrl(art, 'high'))}" alt="" onerror="this.remove()">` : ''}</span>
+    ${small ? '' : `<span class="cv-label"><span>${r ? `${r[0]}/${r[1]}` : esc(name)}</span>${r ? `<span class="bar"><i style="width:${p}%"></i></span><span>${done ? 'Complete' : Math.floor(p) + '%'}</span>` : ''}</span>`}
+  </span>`;
+}
+// what goes in each pocket, in order, for the layout you've picked
+const slotsOf = m => binderUI.mode === 'base'
+  ? m.rows.map(r => ({ c: r.c, own: r.ownedAny, tag: r.ownedAny ? r.vrows.filter(v => v.q).map(v => vShort(v)).join(' ') : '', k: r.c.id }))
+  : m.rows.flatMap(r => r.vrows.map(v => ({ c: r.c, own: !!v.q, tag: vShort(v), q: v.q, k: r.c.id + '|' + v.key })));
 async function viewSetBinder(id, tok) {
-  view.innerHTML = '<p class="loading">Opening binder…</p>';
-  const [set, fx] = await Promise.all([getSet(id), getFx()]);
-  if (tok !== routeToken) return;
-  const details = {};
-  await pool(set.cards, CARD_POOL, async c => { try { details[c.id] = await getCard(c.id); } catch {} });
-  if (tok !== routeToken) return;
-  let page = 0;
-  const slotsFor = () => {
-    const m = computeSet(set, details, fx);
-    return binderUI.mode === 'base'
-      ? m.rows.map(r => ({ c: r.c, own: r.ownedAny, tag: r.ownedAny ? r.vrows.filter(v => v.q).map(v => vShort(v)).join(' ') : '', full: r.ownedAll }))
-      : m.rows.flatMap(r => r.vrows.map(v => ({ c: r.c, own: !!v.q, tag: vShort(v), q: v.q })));
-  };
+  const resume = binderAt?.id === id ? binderAt : null, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sum0 = S.summaries[id], opened = Date.now();
+  const blankPage = () => { const [c, r] = POCKETS[binderUI.size]; return `<div class="bv-ph"><span></span><span></span></div><div class="bv-grid">${'<div class="bv-pocket empty"></div>'.repeat(c * r)}</div>`; };
   view.innerHTML = `
     <div class="bv-top">
-      <a class="bv-back" href="#/set/${encodeURIComponent(set.id)}" aria-label="Back to ${esc(set.name)}">‹</a>
-      <div class="bv-ttl"><b>${esc(set.name)}</b><span class="small" id="bv-count"></span></div>
+      <a class="bv-back back" href="#/" aria-label="Back">‹</a>
+      <div class="bv-ttl"><h1>${esc(sum0?.name || 'Binder')}</h1><span class="small" id="bv-count">Opening…</span></div>
+      <a class="iconbtn" href="#/set/${encodeURIComponent(id)}" aria-label="Show as a checklist" title="Checklist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l1.5 1.5L8.5 5M4 13l1.5 1.5 3-3M4 19.5L5.5 21l3-3M12 6.5h8M12 13h8M12 19.5h8"/></svg></a>
+      <button class="iconbtn" id="bv-opts" aria-label="Binder layout" title="Layout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></button>
     </div>
-    <div class="bv-ctl">
-      <div class="fseg bv-seg" role="group" aria-label="Pockets per page">${[4, 9, 12].map(n => `<button data-size="${n}">${n} pocket</button>`).join('')}</div>
-      <div class="fseg bv-seg" role="group" aria-label="What goes in the binder">${[['base', 'One per card'], ['master', 'Every version']].map(([k, l]) => `<button data-mode="${k}">${l}</button>`).join('')}</div>
-    </div>
-    <div class="bv-pages" id="bv-pages"></div>
-    <div class="bv-nav"><button class="iconbtn" id="bv-prev" aria-label="Previous page">‹</button><span id="bv-pg" class="num"></span><button class="iconbtn" id="bv-next" aria-label="Next page">›</button></div>`;
-  const pagesEl = $('#bv-pages');
-  const draw = keep => {
-    const slots = slotsFor(), per = binderUI.size, [cols, rows] = POCKETS[per], n = Math.max(1, Math.ceil(slots.length / per));
-    const filled = slots.filter(s => s.own).length;
-    $('#bv-count').textContent = `${filled} of ${slots.length} pockets filled · ${n} pages`;
-    document.querySelectorAll('[data-size]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.size === per));
-    document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === binderUI.mode));
-    pagesEl.style.setProperty('--cols', cols); pagesEl.style.setProperty('--rows', rows);
-    pagesEl.innerHTML = Array.from({ length: n }, (_, p) => {
-      const pg = slots.slice(p * per, p * per + per);
-      while (pg.length < per) pg.push(null);
-      const done = pg.filter(s => s?.own).length, real = pg.filter(Boolean).length;
-      return `<section class="bv-page ${p % 2 ? 'right' : 'left'}" data-page="${p}" aria-label="Page ${p + 1}">
-        <div class="bv-ph"><span>Page ${p + 1}</span><span>${done}/${real}</span></div>
-        <div class="bv-grid">${pg.map(s => !s ? '<div class="bv-pocket empty"></div>' : `<button class="bv-pocket ${s.own ? 'own' : 'miss'}" data-card="${esc(s.c.id)}" aria-label="${esc(s.c.name)} number ${esc(s.c.localId)} ${esc(s.tag || '')}, ${s.own ? 'owned' : 'missing'}">
-            ${s.c.image ? artImg(s.c.image) : `<span class="noimg">${esc(s.c.name)}</span>`}
-            <span class="bv-no">${esc(s.c.localId)}${binderUI.mode === 'master' && s.tag && s.tag !== 'N' ? ' ' + esc(s.tag) : ''}</span>${s.q > 1 ? `<span class="bv-q">×${s.q}</span>` : ''}</button>`).join('')}</div></section>`;
-    }).join('');
-    if (!keep) { page = 0; pagesEl.scrollLeft = 0; } else go(page, true);
+    <div class="book" id="book"><div class="bk-board" id="bk-board"></div><div class="bk-stage" id="bk-stage"></div><div class="bk-rings" aria-hidden="true"><i></i><i></i><i></i></div></div>
+    <div class="bk-index" id="bk-index"><button class="iconbtn" id="bv-prev" aria-label="Previous page">‹</button><div class="bk-scrub"><div class="bk-ticks" id="bk-ticks" aria-hidden="true"></div><input type="range" id="bk-range" min="0" max="0" step="1" value="0" aria-label="Page"></div><button class="iconbtn" id="bv-next" aria-label="Next page">›</button></div>
+    <p class="bk-pg num" id="bv-pg" aria-live="polite"></p>`;
+  const book = $('#book'), stage = $('#bk-stage'), range = $('#bk-range');
+  let two = false, slots = [], n = 1, page = resume?.page || 0, turn = null, coverEl = null;
+  const pages = new Map(); // page number -> its element. Moved between the page lying flat and the one turning, never rebuilt, so pictures don't blink
+  const setShape = () => { const [c, r] = POCKETS[binderUI.size]; book.style.setProperty('--cols', c); book.style.setProperty('--rows', r); two = innerWidth >= 760; book.classList.toggle('two', two); };
+  const el = (cls, html = '') => { const x = document.createElement('div'); x.className = cls; x.innerHTML = html; return x; };
+  const step = () => two ? 2 : 1;
+  setShape();
+  const board = (name, logo, wash) => { const c = binderCover(id, name, logo, S.summaries[id], { wash }); coverEl = el('bk-face bk-cover', c); const w = coverEl.querySelector('.cv-wash'); $('#bk-board').innerHTML = w ? `<img class="cv-wash" src="${esc(w.getAttribute('src'))}" alt="" onerror="this.remove()">` : ''; };
+  // one page, as an element
+  const pageEl = p => {
+    if (p < 0 || p >= n) return el('bv-page bk-none', blankPage());
+    if (pages.has(p)) return pages.get(p);
+    const per = binderUI.size, sharp = per === 4 || two, pg = slots.slice(p * per, p * per + per); while (pg.length < per) pg.push(null);
+    const done = pg.filter(s => s?.own).length, real = pg.filter(Boolean).length;
+    const x = el('bv-page', `<div class="bv-ph"><span>Page ${p + 1}</span><span class="${done === real ? 'full' : ''}">${done}/${real}</span></div>
+      <div class="bv-grid">${pg.map(s => !s ? '<div class="bv-pocket empty"></div>' : `<button class="bv-pocket ${s.own ? 'own' : 'miss'}" data-card="${esc(s.c.id)}" aria-label="${esc(s.c.name)} number ${esc(s.c.localId)} ${esc(s.tag || '')}, ${s.own ? 'owned' : 'missing'}">
+        <span class="noimg">${esc(s.c.name)}</span>${s.c.image ? `<img src="${esc(imgUrl(s.c.image, sharp ? 'high' : 'low'))}" ${sharp ? `style="background-image:url('${esc(imgUrl(s.c.image, 'low'))}')"` : ''} alt="" draggable="false" decoding="async" onerror="this.remove()">` : ''}
+        <span class="bv-no">${esc(s.c.localId)}${binderUI.mode === 'master' && s.tag && s.tag !== 'N' ? ' ' + esc(s.tag) : ''}</span>${s.q > 1 ? `<span class="bv-q">×${s.q}</span>` : ''}</button>`).join('')}</div>`);
+    pages.set(p, x);
+    return x;
+  };
+  const label = () => {
+    const last = two && page + 1 < n;
+    $('#bv-pg').textContent = `${last ? `Pages ${page + 1} and ${page + 2}` : `Page ${page + 1}`} of ${n}`;
+    $('#bv-prev').disabled = page === 0; $('#bv-next').disabled = page + step() >= n;
+    range.value = page; range.setAttribute('aria-valuetext', $('#bv-pg').textContent);
+    [...$('#bk-ticks').children].forEach((t, i) => t.classList.toggle('on', i === page || (last && i === page + 1)));
+    if (tok === routeToken) binderAt = { id, page };
+  };
+  // lay the open page (or pair of pages) flat, and get the pictures on either side ready
+  const paint = () => {
+    turn = null; book.classList.remove('turning');
+    stage.replaceChildren(...(two ? [pageEl(page), pageEl(page + 1)] : [pageEl(page)]));
     label();
+    for (const p of two ? [page + 2, page + 3, page - 2, page - 1, page + 4, page + 5] : [page + 1, page - 1, page + 2]) if (p >= 0 && p < n) pageEl(p);
+    // keep a few pages either side; a 90 page binder doesn't need them all in memory
+    for (const p of pages.keys()) if (Math.abs(p - page) > 6) pages.delete(p);
   };
-  const pageW = () => pagesEl.querySelector('.bv-page')?.getBoundingClientRect().width + 16 || pagesEl.clientWidth;
-  const count = () => pagesEl.querySelectorAll('.bv-page').length;
-  const go = (p, instant) => { page = Math.max(0, Math.min(count() - 1, p)); pagesEl.scrollTo({ left: page * pageW(), behavior: instant ? 'auto' : 'smooth' }); label(); };
-  const label = () => { const n = count(), two = pagesEl.clientWidth > pageW() * 1.6; $('#bv-pg').textContent = two && page + 1 < n ? `Pages ${page + 1}–${page + 2} of ${n}` : `Page ${page + 1} of ${n}`; $('#bv-prev').disabled = page === 0; $('#bv-next').disabled = page >= n - (two ? 2 : 1); };
-  let st; pagesEl.addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => { page = Math.round(pagesEl.scrollLeft / pageW()); label(); }, 80); });
-  const onClick = e => {
-    if (tok !== routeToken) return view.removeEventListener('click', onClick);
-    const sz = e.target.closest('[data-size]'), md = e.target.closest('[data-mode]');
-    if (sz || md) { if (sz) binderUI.size = +sz.dataset.size; if (md) binderUI.mode = md.dataset.mode; try { localStorage.setItem('mb-binder', JSON.stringify(binderUI)); } catch {} draw(); return; }
-    if (e.target.closest('#bv-prev')) go(page - (pagesEl.clientWidth > pageW() * 1.6 ? 2 : 1));
-    if (e.target.closest('#bv-next')) go(page + (pagesEl.clientWidth > pageW() * 1.6 ? 2 : 1));
-    const c = e.target.closest('.bv-pocket[data-card]'); if (c) openCard(c.dataset.card, set, details, fx, () => draw(true));
+  // p runs from 0 (lying on the right) to 1 (turned over to the left)
+  const setP = p => {
+    turn.p = p;
+    turn.leaf.style.transform = `rotateY(${(-180 * p).toFixed(2)}deg)`;
+    const lift = Math.sin(Math.PI * p);
+    turn.leaf.style.setProperty('--shade', (lift * .55).toFixed(3));
+    turn.leaf.style.setProperty('--sweep', (p * 200 - 100).toFixed(1) + '%');
+    stage.style.setProperty('--cast', (lift * .5).toFixed(3));
+    if (!two || turn.cover) turn.back.style.opacity = Math.min(1, (1 - p) / .22).toFixed(3); // on a phone the turned page leaves the screen
   };
-  view.addEventListener('click', onClick);
-  draw();
+  const begin = (dir, cover) => {
+    if (turn) finish();
+    if (!cover && (dir > 0 ? page + step() >= n : page === 0)) return false;
+    const to = cover ? page : page + dir * step();
+    const leaf = el('bk-leaf'), front = el('bk-face'), back = el('bk-face bk-back');
+    let flat;
+    if (cover) { flat = two ? [pageEl(page), pageEl(page + 1)] : [pageEl(page)]; front.append(coverEl); back.append(el('bv-page bk-none', '')); }
+    else if (two) { flat = dir > 0 ? [pageEl(page), pageEl(to + 1)] : [pageEl(to), pageEl(page + 1)]; front.append(dir > 0 ? pageEl(page + 1) : pageEl(to + 1)); back.append(dir > 0 ? pageEl(to) : pageEl(page)); }
+    else { flat = [pageEl(dir > 0 ? to : page)]; front.append(pageEl(dir > 0 ? page : to)); back.append(el('bv-page bk-none', blankPage())); }
+    leaf.append(front, back);
+    stage.replaceChildren(...flat, leaf);
+    turn = { dir, to, leaf, back, p: 0, raf: 0, cover };
+    book.classList.add('turning');
+    setP(dir > 0 ? 0 : 1);
+    return true;
+  };
+  const finish = () => { if (!turn) return; cancelAnimationFrame(turn.raf); if (turn.goal !== turn.home) page = turn.to; paint(); };
+  // let go: the page falls the rest of the way, or back
+  const settle = (over, ms = 520) => {
+    const t = turn, from = t.p; t.home = t.dir > 0 ? 0 : 1; t.goal = over ? 1 - t.home : t.home;
+    const dur = still ? 0 : Math.max(140, ms * Math.abs(t.goal - from)), t0 = performance.now();
+    const ease = x => t.from ? 1 - Math.pow(1 - x, 3) : x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+    t.from = from > .02 && from < .98;
+    const tick = now => {
+      if (turn !== t) return;
+      if (tok !== routeToken) return;
+      const x = dur ? Math.min(1, Math.max(0, now - t0) / dur) : 1;
+      setP(from + (t.goal - from) * ease(x));
+      if (x < 1) t.raf = requestAnimationFrame(tick); else finish();
+    };
+    t.raf = requestAnimationFrame(tick);
+  };
+  const flip = dir => { if (begin(dir)) { if (navigator.vibrate) navigator.vibrate(6); settle(true); } };
+
+  // opening: the closed binder shows straight away while the cards load behind it, then the cover swings open
+  board(sum0?.name || '', sum0?.logo || '');
+  if (resume) stage.replaceChildren(el('bv-page', blankPage()));
+  else { const under = el('bv-page bk-none', blankPage()); stage.replaceChildren(...(two ? [el('bv-page bk-none', blankPage())] : []), under); coverEl.classList.add('shut'); stage.append(coverEl); }
+  const [set, fx] = await Promise.all([getSet(id), getFx()]);
+  if (tok !== routeToken) return;
+  $('.bv-ttl h1').textContent = set.name;
+  if (!sum0) { const had = coverEl.isConnected; const old = coverEl; board(set.name, set.logo, set.cards.find(c => c.image && !isBase(c, set))?.image || set.cards.find(c => c.image)?.image); if (had) { coverEl.classList.add('shut'); old.replaceWith(coverEl); } }
+  const details = {};
+  await pool(set.cards, CARD_POOL, async c => { try { details[c.id] = await getCard(c.id); } catch {} }, (d, t) => { if (tok === routeToken && Date.now() - opened > 600 && $('#bv-count')) $('#bv-count').textContent = `Getting cards ${d} of ${t}`; });
+  if (tok !== routeToken) return;
+  let model;
+  const load = () => {
+    const m = computeSet(set, details, fx);
+    slots = slotsOf(m); model = m;
+    const per = binderUI.size; n = Math.max(1, Math.ceil(slots.length / per));
+    page = Math.min(page, n - 1); if (two) page -= page % 2;
+    pages.clear();
+    // the binder has every card's versions, so the home screen can show true master progress. Skipped if any failed to load
+    if (sum0 && set.cards.every(c => details[c.id])) storeSummary(set, m, true);
+    $('#bv-count').textContent = `${slots.filter(s => s.own).length} of ${slots.length} pockets filled`;
+    range.max = n - 1; range.step = step();
+    $('#bk-ticks').innerHTML = Array.from({ length: n }, (_, p) => { const pg = slots.slice(p * per, p * per + per), f = pg.filter(s => s.own).length / (pg.length || 1); return `<i class="${f >= 1 ? 'full' : ''}" style="--f:${f.toFixed(2)}"></i>`; }).join('');
+    $('#bk-index').classList.toggle('dense', n > 45);
+  };
+  load();
+  if (resume || still) paint();
+  else {
+    label();
+    // the first page's pictures get a moment to arrive, so the cover opens onto cards rather than gaps
+    const pics = [...pageEl(page).querySelectorAll('img'), ...(two ? pageEl(page + 1).querySelectorAll('img') : [])];
+    await Promise.race([Promise.all(pics.map(i => i.decode().catch(() => {}))), new Promise(r => setTimeout(r, 900))]);
+    await new Promise(r => setTimeout(r, Math.max(0, 420 - (Date.now() - opened))));
+    if (tok !== routeToken) return;
+    if (!turn && coverEl.classList.contains('shut')) { coverEl.classList.remove('shut'); begin(1, true); settle(true, 820); }
+  }
+
+  // cards you just added drop into their pockets; if that fills the page, foil runs across it pocket by pocket
+  const landed = (at, wasDone) => {
+    const per = binderUI.size, mine = at.filter(i => { const p = Math.floor(i / per); return p === page || (two && p === page + 1); });
+    for (const i of mine) { const pg = pageEl(Math.floor(i / per)), b = pg.querySelectorAll('.bv-pocket')[i % per]; pg.classList.add('slotting'); b.classList.add('slot'); setTimeout(() => { b.classList.remove('slot'); pg.classList.remove('slotting'); }, 1100); }
+    if (navigator.vibrate) navigator.vibrate(10);
+    const full = [...new Set(mine.map(i => Math.floor(i / per)))].filter(p => slots.slice(p * per, p * per + per).every(s => s.own));
+    if (!wasDone && model.mOwned >= model.mTotal) { setTimeout(() => { if (tok === routeToken) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`, binderCover(id, set.name, set.logo, S.summaries[id])); }, 900); return; }
+    if (full.length) setTimeout(() => {
+      if (tok !== routeToken) return;
+      for (const p of full) { const pg = pageEl(p); pg.querySelectorAll('.bv-pocket').forEach((b, i) => b.style.setProperty('--i', i)); pg.classList.add('filled'); $('#bk-ticks').children[p]?.classList.add('pop'); setTimeout(() => pg.classList.remove('filled'), 2200); }
+      if (navigator.vibrate) navigator.vibrate([10, 50, 10, 50, 16]);
+      const pl = $('#bv-pg'); pl.textContent = `Page ${full[0] + 1} complete`; pl.classList.add('foiltext'); setTimeout(() => { if (tok === routeToken) { pl.classList.remove('foiltext'); label(); } }, 2600);
+    }, 620);
+  };
+
+  // drag a page over with a finger
+  let drag = null, quiet = 0;
+  stage.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button) return;
+    if (coverEl.classList.contains('shut')) return;
+    if (turn?.cover) finish();
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), lx: e.clientX, v: 0, on: false };
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y, now = performance.now();
+    if (!drag.on) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return;
+      if (!begin(dx < 0 ? 1 : -1)) { drag = null; return; }
+      drag.on = true; drag.x = e.clientX; try { stage.setPointerCapture(e.pointerId); } catch {}
+      return;
+    }
+    drag.v = drag.v * .6 + (e.clientX - drag.lx) / Math.max(1, now - drag.t) * .4; drag.lx = e.clientX; drag.t = now;
+    const f = Math.min(1, Math.max(0, (turn.dir > 0 ? -1 : 1) * (e.clientX - drag.x) / (stage.clientWidth * .92)));
+    setP(turn.dir > 0 ? f : 1 - f);
+  });
+  const drop = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null; if (!d.on || !turn) return;
+    quiet = performance.now();
+    const f = turn.dir > 0 ? turn.p : 1 - turn.p, push = (turn.dir > 0 ? -d.v : d.v);
+    settle(e.type === 'pointerup' && push > -.15 && (f > .32 || push > .35), 460);
+  };
+  stage.addEventListener('pointerup', drop); stage.addEventListener('pointercancel', drop);
+  stage.addEventListener('click', e => {
+    if (performance.now() - quiet < 350) return;
+    const c = e.target.closest('.bv-pocket[data-card]'); if (c && !turn) openCard(c.dataset.card, set, details, fx, () => {
+      if (tok !== routeToken) return;
+      const had = new Set(slots.filter(s => s.own).map(s => s.k)), wasDone = model.mOwned >= model.mTotal;
+      load(); paint();
+      const fresh = slots.map((s, i) => [s, i]).filter(([s]) => s.own && !had.has(s.k));
+      if (fresh.length) landed(fresh.map(f => f[1]), wasDone);
+    });
+  });
+  $('#bv-prev').onclick = () => flip(-1); $('#bv-next').onclick = () => flip(1);
+  range.oninput = () => { if (turn) finish(); const p = Math.min(n - 1, +range.value); page = two ? p - p % 2 : p; paint(); };
+  $('#bv-opts').onclick = () => {
+    openSheet(`<h2 id="sheet-title" class="title">Binder layout</h2><div class="bv-ctl">
+      <div><p class="small">Pockets per page</p><div class="fseg" role="group" aria-label="Pockets per page">${[4, 9, 12].map(k => `<button data-size="${k}" aria-pressed="${binderUI.size === k}">${k}</button>`).join('')}</div></div>
+      <div><p class="small">What gets a pocket</p><div class="fseg" role="group" aria-label="What gets a pocket">${[['base', 'One per card'], ['master', 'Every version']].map(([k, l]) => `<button data-mode="${k}" aria-pressed="${binderUI.mode === k}">${l}</button>`).join('')}</div></div></div>`);
+    sheetBody.onclick = e => {
+      const sz = e.target.closest('[data-size]'), md = e.target.closest('[data-mode]'); if (!sz && !md) return;
+      const first = page * binderUI.size; // stay near the same cards when the page size changes
+      if (sz) { binderUI.size = +sz.dataset.size; page = Math.floor(first / binderUI.size); } else { binderUI.mode = md.dataset.mode; page = 0; }
+      try { localStorage.setItem('mb-binder', JSON.stringify(binderUI)); } catch {}
+      sheetBody.querySelectorAll('[data-size]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.size === binderUI.size));
+      sheetBody.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === binderUI.mode));
+      setShape(); load(); paint();
+    };
+  };
+  const onSize = () => { if (tok !== routeToken) return removeEventListener('resize', onSize); const was = two; setShape(); if (was !== two) { load(); paint(); } };
+  addEventListener('resize', onSize);
 }
 
 // fill missing set logos from the second source whenever a screen renders
@@ -751,18 +912,23 @@ async function viewMon(n, tok) {
   await Promise.all(cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
   if (tok !== routeToken) return;
   const stale = cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
-  const hero = monSums()[n]?.img || [...cards].reverse().find(c => c.image)?.image;
+  // the Pokémon's own card, not a Trainer that mentions it (Charizard Spirit Link)
+  const own = new RegExp('(^|\\s)' + normName(name) + '( (ex|gx|v|vmax|vstar|star))?$'), pics = [...cards].reverse().filter(c => c.image);
+  const hero = monSums()[n]?.img || (pics.find(c => own.test(normName(c.name))) || pics[0])?.image;
   monUI.q = '';
   const followBtn = () => `<button class="binderbtn followbtn" id="follow" aria-pressed="${isFollowed(n)}">${isFollowed(n) ? '✓ Collecting' : '+ Collect'}</button>`;
   view.innerHTML = `
-    <header class="shero">
-      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
+    <header class="shero covered">
+      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'low'))}')"` : ''}></div>
       <a class="back" href="#/mons" aria-label="Back to Pokémon">‹</a>
       ${followBtn()}
-      <h1 class="title">${esc(name)}</h1>
-      <p class="sub num">${dexNo(n)} · ${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p>
+      <div class="sh-top">
+        ${hero ? `<span class="sh-sleeve"><img src="${esc(imgUrl(hero, 'high'))}" alt="" onerror="this.parentElement.remove()"></span>` : ''}
+        <div class="sh-head"><h1 class="title">${esc(name)}</h1>
+          <p class="sub num">${dexNo(n)}<br>${cards.length} ${cards.length === 1 ? 'card' : 'cards'} across ${nsets} ${nsets === 1 ? 'set' : 'sets'}</p></div>
+      </div>
+      <div class="meters" id="meters"></div>
     </header>
-    <div class="meters" id="meters"></div>
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     ${toolsHTML({ place: 'Card, number or set', label: 'Find a card by name, number or set', sorts: '<option value="old">Oldest first</option><option value="new">Newest first</option><option value="price">Price, high to low</option><option value="name">Card name, A to Z</option>' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
@@ -892,9 +1058,10 @@ function route() {
   }
   const h = location.hash.replace(/^#\/?/, '');
   const [p, a] = h.split('/');
-  const tab = ['set', 'binder', 'mons', 'mon', 'colls', 'coll'].includes(p) ? 'sets' : (p || 'home');
+  const tab = ['set', 'mons', 'mon', 'colls', 'coll'].includes(p) ? 'sets' : p === 'binder' ? 'home' : (p || 'home');
   document.querySelectorAll('[data-nav]').forEach(n => n.classList.toggle('on', n.dataset.nav === tab));
-  closeSheet();
+  closeSheet(); hold?.close(); document.querySelector('.pdone')?.remove();
+  if (p !== 'binder' || binderAt?.id !== decodeURIComponent(a || '')) binderAt = null;
   const tok = ++routeToken;
   let st = history.state;
   if (!st || st.d == null) { st = { ...(st || {}), d: navDepth + 1, k: Date.now() + '-' + navSeq++ }; try { history.replaceState(st, ''); } catch {} }
@@ -954,11 +1121,10 @@ async function viewBinder(tok) {
   const nothing = !sums.length && !monIds.length && !colls.length;
   const due = dueSets().some(id => !valTried.has(id));
   // home leads with what you're collecting; value sits in one compact panel above it, the showcase and prices after
-  view.innerHTML = `
-    <div class="hdr"><h1 class="title">Binder</h1></div>
-    ${nothing ? `<div class="empty" style="margin-top:8px"><b>Your binder is empty</b><br>Open a set and tick off the cards you own, or bring your collection over from Collectr.
-        <div class="row" style="justify-content:center;margin-top:16px"><a class="btn pri" href="#/sets">Browse sets</a><a class="btn" href="#/settings">Import from Collectr</a></div>
-        <p class="small" style="margin:16px 0 0">Already using Master Binder on another phone? Sign in under <a href="#/settings">Settings</a> to bring your collection across.</p></div>` : `
+  const shelf = [...sums].sort((a, b) => b[1].t - a[1].t).slice(0, 10), wkc = wk && Math.abs(wk.abs) >= 0.01 ? (wk.abs > 0 ? 'up' : 'down') : '';
+  const wash = shelf[0]?.[1].top?.[0]?.image, shelfX = $('#shelf')?.scrollLeft || viewBinder.x || 0;
+  const valuePanel = !sums.length ? '' : `
+    <div class="sec" id="value"><h2>Value</h2></div>
     <section class="value" aria-label="Collection value">
       <div class="vtop"><div>
         <small>Collection value</small>
@@ -969,16 +1135,27 @@ async function viewBinder(tok) {
       ${due ? `<p class="small" id="valnote">Working out values for ${dueSets().length} ${dueSets().length === 1 ? 'set' : 'sets'}…</p>` : ''}
       ${collVal >= 0.01 ? `<p class="small cvnote">Plus <b class="num">${aud(collVal)}</b> in your custom collections, kept apart from your sets</p>` : ''}
       <div class="row"><span><b class="num">${cardsOwned.toLocaleString('en-AU')}</b> cards</span><span><b class="num">${sums.length}</b> ${sums.length === 1 ? 'set' : 'sets'}</span><span><b class="num">${done}</b> master ${done === 1 ? 'set' : 'sets'} done</span></div>
-    </section>`}
+    </section>`;
+  view.innerHTML = `
+    ${wash ? `<div class="homewash" aria-hidden="true"><img src="${esc(imgUrl(wash, 'low'))}" alt="" onerror="this.remove()"></div>` : ''}
+    <div class="hdr"><h1 class="title">Binder</h1>${sums.length ? `<button class="valchip num" id="valchip" aria-label="Collection value ${aud(totalValue)}. Show details"><b>${money(totalValue)}</b>${wkc ? `<span class="delta ${wkc}">${wkc === 'up' ? '▲' : '▼'} ${Math.abs(wk.pct).toFixed(1)}%</span>` : ''}</button>` : ''}</div>
+    ${shelf.length ? `<section class="shelf" id="shelf" aria-label="Your binders">${shelf.map(([id, s]) => { const m = s.master?.[1] ? s.master : s.base, left = m ? m[1] - m[0] : 0; return `<div class="sh-item"><a class="sh-cover" href="#/binder/${encodeURIComponent(id)}" aria-label="Open the ${esc(s.name)} binder">${binderCover(id, s.name, s.logo, s)}</a>
+        <div class="sh-cap"><div><b>${esc(s.name)}</b><span class="num">${left > 0 ? `${left} to go${m === s.base ? ' in base set' : ''}` : m === s.base ? 'Base set complete' : 'Master set complete'}${s.value ? ` · ${money(s.value)}` : ''}</span></div><a class="btn" href="#/set/${encodeURIComponent(id)}" aria-label="${esc(s.name)} checklist">Checklist</a></div></div>`; }).join('')}</section>` : ''}
+    ${nothing ? `<div class="empty" style="margin-top:8px"><b>Your binder is empty</b><br>Open a set and tick off the cards you own, or bring your collection over from Collectr.
+        <div class="row" style="justify-content:center;margin-top:16px"><a class="btn pri" href="#/sets">Browse sets</a><a class="btn" href="#/settings">Import from Collectr</a></div>
+        <p class="small" style="margin:16px 0 0">Already using Master Binder on another phone? Sign in under <a href="#/settings">Settings</a> to bring your collection across.</p></div>` : ''}
     <div id="alerts"></div>
     ${S.pending.length ? `<p class="note">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
-    ${sums.length ? `<div class="sec"><h2>Collecting</h2><a href="#/sets">All sets</a></div>
+    ${sums.length > 4 ? `<div class="sec"><h2>All your sets</h2><a href="#/sets">Every set</a></div>
       <div class="setgrid">${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}</div>` : ''}
     ${monIds.length ? `<div class="sec"><h2>Pokémon</h2><a href="#/mons">All Pokémon</a></div><div class="setgrid">${monIds.map(n => monRow(n, monSums()[n])).join('')}</div>` : ''}
     ${colls.length ? `<div class="sec"><h2>Your collections</h2><a href="#/colls">All collections</a></div><div class="setgrid">${colls.map(collRow).join('')}</div>` : ''}
     ${top.length ? `<div class="sec"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>${fan}` : ''}
+    ${valuePanel}
     <div id="extras"></div>
     ${nothing ? '' : `<p class="small homefoot">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(niceDate(fx.date))}). A guide, not local sale prices.</p>`}`;
+  { const sh = $('#shelf'); if (sh) { sh.scrollLeft = shelfX; sh.addEventListener('scroll', () => { viewBinder.x = sh.scrollLeft; }, { passive: true }); } }
+  $('#valchip') && ($('#valchip').onclick = () => $('#value').scrollIntoView({ behavior: 'smooth' }));
   fillHomeExtras(fx, tok);
   if (!viewBinder.cloudTried) { viewBinder.cloudTried = true; cloud.valueHistory().then(rows => { if (!rows?.length) return; const merged = mergeSeries(S.history, rows, 400); if (JSON.stringify(merged) !== JSON.stringify(S.history)) { S.history = merged; save(); if (tok === routeToken) viewBinder(tok); } }); }
   view.querySelector('.fan')?.addEventListener('click', e => { const a = e.target.closest('[data-card]'); if (a) { e.preventDefault(); openCard(a.dataset.card, null, null, fx, () => {}); } });
@@ -1264,28 +1441,33 @@ async function viewSet(id, tok) {
   setUI.q = '';
 
   view.innerHTML = `
-    <header class="shero">
-      <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'high'))}')"` : ''}></div>
+    <header class="shero covered">
+      <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'low'))}')"` : ''}></div>
       <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
-      <a class="binderbtn" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Show this set as a binder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M12 4v16M6.5 7.5h3v4h-3zM14.5 7.5h3v4h-3zM6.5 13.5h3v3.5h-3zM14.5 13.5h3v3.5h-3z"/></svg>Binder</a>
-      ${setLogoSrc(set.id, set.logo) ? `<img class="slogo" src="${esc(setLogoSrc(set.id, set.logo))}" alt="" ${LOCAL_LOGOS.has(set.id) ? '' : `data-png="${esc(set.logo)}.png"`} data-name="${esc(set.name)}" onerror="logoFail(this)">` : `<span class="slogo-alt" data-name="${esc(set.name)}" hidden></span>`}
-      <h1 class="title">${esc(set.name)}</h1>
-      <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''} · ${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
+      <div class="sh-top">
+        <a class="sh-cover" id="setcover" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Open the ${esc(set.name)} binder">${binderCover(set.id, set.name, set.logo, S.summaries[set.id], { small: true, wash: heroCard })}</a>
+        <div class="sh-head"><h1 class="title">${esc(set.name)}</h1>
+          <p class="sub">${esc(set.serie?.name || '')}${rel ? ' · ' + esc(rel) : ''}<br>${set.cardCount?.official ?? '?'} cards${secret > 0 ? ` + ${secret} secret` : ''}</p>
+          <a class="btn" href="#/binder/${encodeURIComponent(set.id)}">Open binder</a></div>
+      </div>
+      <div class="meters" id="meters"></div>
     </header>
-    <div class="meters" id="meters"></div>
     ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>Tap a version to tick it off.</b> The buttons under each card are its versions: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap the card for prices and more.<span class="small"><b>Master set</b> counts every version, including reverse holos and secret rares. <b>Base set</b> is one of each numbered card.</span></div><button class="btn" id="hintok">Got it</button></div>`}
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     ${toolsHTML({ place: 'Name or number', label: 'Find a card in this set by name or number', sorts: '<option value="num">Sort by card number</option><option value="price">Sort by price, high to low</option><option value="name">Sort by name, A to Z</option>', more: 'Set options' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
 
-  let model, wasDone = null;
+  let model, wasDone = null, dressed = S.summaries[set.id]?.top?.[0]?.image || '';
+  // the first time you open a set, its best card is only known once the prices are in: put it in the cover's window then
+  const dressCover = () => { const top = topOf(model), art = top[0]?.image || ''; if (art === dressed) return; dressed = art; $('#setcover').innerHTML = binderCover(set.id, set.name, set.logo, { top, master: [model.mOwned, model.mTotal] }, { small: true, wash: heroCard }); if (art) { const w = $('.shero .wash'); w.classList.remove('fallback'); w.style.backgroundImage = `url('${imgUrl(art, 'low')}')`; } };
   const checkDone = () => {
     const done = { base: model.baseOwned >= model.baseTotal && model.baseTotal > 0, master: model.mOwned >= model.mTotal && model.mTotal > 0 };
-    if (!stale.length) { if (wasDone && !wasDone.master && done.master) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`); else if (wasDone && !wasDone.base && done.base) celebrate(`${set.name} base set complete`, `All ${model.baseTotal} numbered cards. On to the master set.`); wasDone = done; }
+    if (!stale.length) { if (wasDone && !wasDone.master && done.master) celebrate(`${set.name} master set complete`, `Every version of all ${model.rows.length} cards.`, binderCover(set.id, set.name, set.logo, { top: topOf(model), master: [model.mOwned, model.mTotal] })); else if (wasDone && !wasDone.base && done.base) celebrate(`${set.name} base set complete`, `All ${model.baseTotal} numbered cards. On to the master set.`); wasDone = done; }
   };
   const draw = () => {
     model = computeSet(set, details, fx);
     $('#meters').innerHTML = metersHTML(model, stale.length > 0);
+    if (!stale.length) dressCover();
     checkDone();
     $('#grid').className = 'grid v' + setUI.view;
     { const next = VIEWS[(VIEWS.indexOf(setUI.view) + 1) % VIEWS.length], lb = $('#layout');
@@ -1306,12 +1488,21 @@ async function viewSet(id, tok) {
   // 250 card set took a quarter of a second on a mid-range phone. The card stays put even if it no longer matches
   // the filter, so the grid doesn't shift under your thumb; it tidies up on the next filter, sort or search.
   const refresh = cid => {
+    document.querySelector('.pdone')?.remove(); // an undo takes the page back below full
     const tile = $('#grid').querySelector(`.pip[data-id="${CSS.escape(cid)}"]`)?.closest('.tile');
     if (!tile) return draw();
+    const old = stale.length ? null : slotsOf(model), had = model.rows.find(r => r.c.id === cid)?.ownedAny;
     model = computeSet(set, details, fx);
     $('#meters').innerHTML = metersHTML(model, stale.length > 0);
     for (const [k, , fn] of FILTERS) $(`[data-f="${k}"] .cnt`).textContent = model.rows.filter(fn).length;
     const row = model.rows.find(r => r.c.id === cid); if (row) tile.outerHTML = cardTile(row);
+    if (row?.ownedAny && !had) $('#grid').querySelector(`.pip[data-id="${CSS.escape(cid)}"]`)?.closest('.tile')?.classList.add('just');
+    $('#setcover .cover')?.classList.toggle('done', model.mTotal > 0 && model.mOwned >= model.mTotal);
+    if (old && model.mOwned < model.mTotal) { // the finished set has its own, bigger moment
+      const now = slotsOf(model), per = binderUI.size, full = (l, p) => l.slice(p * per, p * per + per).every(x => x.own);
+      const p = now.findIndex((x, i) => x.c.id === cid && x.own && !old[i]?.own && full(now, Math.floor(i / per)) && !full(old, Math.floor(i / per)));
+      if (p >= 0) pageDone(set, now, Math.floor(p / per));
+    }
     checkDone();
     if (Object.keys(S.cards).some(k => k.startsWith(set.id + '-')) || S.summaries[set.id]) storeSummary(set, model, !stale.length);
   };
@@ -1373,14 +1564,24 @@ function popPip(cid, v, wasOwnedAny) {
   const tile = pip.closest('.tile'); if (tile && !wasOwnedAny && !tile.classList.contains('none')) tile.classList.add('just');
 }
 // a short moment when a base or master set is finished
-function celebrate(title, sub) {
+function celebrate(title, sub, cover) {
   document.querySelector('.cele')?.remove();
   const el = document.createElement('div'); el.className = 'cele'; el.setAttribute('role', 'status');
-  el.innerHTML = `<div class="cele-card"><svg class="cele-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="celeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8fd2"/><stop offset=".3" stop-color="#c7a4ff"/><stop offset=".55" stop-color="#88ebff"/><stop offset="1" stop-color="#ffe07a"/></linearGradient></defs><circle cx="60" cy="60" r="50" pathLength="100"/><path d="M40 61l14 14 27-29" pathLength="100"/></svg><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
+  el.innerHTML = cover ? `<div class="cele-set"><div class="cele-cover">${cover}</div><b>${esc(title)}</b><span>${esc(sub)}</span></div>` : `<div class="cele-card"><svg class="cele-ring" viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="celeg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8fd2"/><stop offset=".3" stop-color="#c7a4ff"/><stop offset=".55" stop-color="#88ebff"/><stop offset="1" stop-color="#ffe07a"/></linearGradient></defs><circle cx="60" cy="60" r="50" pathLength="100"/><path d="M40 61l14 14 27-29" pathLength="100"/></svg><b>${esc(title)}</b><span>${esc(sub)}</span></div>`;
   document.body.append(el);
   if (navigator.vibrate) navigator.vibrate([12, 60, 18]);
   const bye = () => { el.classList.add('out'); setTimeout(() => el.remove(), 300); };
-  el.addEventListener('click', bye); setTimeout(bye, 3200);
+  el.addEventListener('click', bye); setTimeout(bye, cover ? 4600 : 3200);
+}
+// a binder page you just filled from the checklist: a small copy of the page, foil running across it, and a way to go and see it
+function pageDone(set, slots, p) {
+  document.querySelector('.pdone')?.remove();
+  const per = binderUI.size, a = document.createElement('a'); a.className = 'pdone'; a.href = '#/binder/' + encodeURIComponent(set.id); a.setAttribute('role', 'status');
+  a.innerHTML = `<span class="pd-page" style="--cols:${POCKETS[per][0]}">${slots.slice(p * per, p * per + per).map((s, i) => `<i style="--i:${i}">${s.c.image ? `<img src="${esc(imgUrl(s.c.image, 'low'))}" alt="" onerror="this.remove()">` : ''}</i>`).join('')}</span><span class="pd-tx"><b>Page ${p + 1} complete</b><span>See it in your binder</span></span>`;
+  document.body.append(a);
+  if (navigator.vibrate) navigator.vibrate([10, 50, 10, 50, 16]);
+  const bye = () => { a.classList.add('out'); setTimeout(() => a.remove(), 300); }, t = setTimeout(bye, 4600);
+  a.addEventListener('click', () => { clearTimeout(t); a.remove(); $('#toast').classList.remove('show'); /* its Undo belongs to the checklist */ binderAt = { id: set.id, page: p }; });
 }
 function cardTile(r) {
   const { c, vrows } = r;
@@ -1430,6 +1631,56 @@ addEventListener('popstate', e => {
 sheet.addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 
+// which part of the printed card is foil, from its version and rarity: nothing, the picture window (holo), everything
+// but the window (reverse holo), or the whole face (ex cards, full arts, illustration rares)
+const FULL_FOIL = /illustration|ultra|secret|hyper|special|rainbow|shiny|full art|amazing|radiant|crown|ace spec|double|legend|prime|black white|holo rare v|rare holo (v|ex|gx|lv)|mega/i;
+const WOTC = /^(base\d|jungle|fossil|gym|neo|si\d|lc|ecard|basep|wp)/i;
+function finishOf(d, v) {
+  if (!v) return 'plain';
+  if (v.key === 'reverse' || /reverse/i.test(v.label || '')) return 'rev';
+  if (FULL_FOIL.test(d?.rarity || '')) return 'full';
+  if (v.key === 'firstEdition' && d?.variants?.holo) return 'holo';
+  if (v.key === 'holo' || (v.key !== 'normal' && /holo/i.test((v.label || '') + (d?.rarity || '')))) return 'holo';
+  return 'plain';
+}
+const FINISH_NOTE = { plain: 'No foil', holo: 'Foil picture', rev: 'Foil around the picture', full: 'Foil all over' };
+// hold a card: it lifts out of the sheet to fill the screen, and turns under your finger or with the phone
+let hold = null;
+function openHold(from, pc, info) {
+  if (hold) return;
+  const el = document.createElement('div'); el.className = 'hold'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', info.name);
+  const src = from.querySelector('img')?.currentSrc || '', still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  el.innerHTML = `${src ? `<img class="hold-wash" src="${esc(src)}" alt="">` : ''}<button class="iconbtn hold-x" aria-label="Put the card back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="hold-stage"></div>
+    <div class="hold-foot"><b>${esc(info.name)}</b><span class="hold-sub"></span>${info.tabs}</div>`;
+  const card = from.cloneNode(true); card.removeAttribute('id'); card.removeAttribute('role'); card.removeAttribute('tabindex'); card.removeAttribute('aria-label'); card.classList.remove('claim');
+  const stage = el.querySelector('.hold-stage'), lift = document.createElement('div'); lift.className = 'hold-lift'; lift.append(card); stage.append(lift);
+  sheet.after(el);
+  const move = back => {
+    const a = ($('#bigcard') || from).getBoundingClientRect(), b = lift.getBoundingClientRect(); if (still || !a.width || !b.width) return null;
+    const away = { transform: `translate(${a.left + a.width / 2 - b.left - b.width / 2}px,${a.top + a.height / 2 - b.top - b.height / 2}px) scale(${a.width / b.width})` };
+    return lift.animate(back ? [{ transform: 'none' }, away] : [away, { transform: 'none' }], { duration: back ? 260 : 420, easing: back ? 'cubic-bezier(.4,0,.6,1)' : 'cubic-bezier(.2,.9,.25,1)', fill: back ? 'forwards' : 'none' });
+  };
+  move(false); from.style.visibility = 'hidden';
+  let down = null;
+  const lean = (x, y) => { const c = v => Math.min(1.15, Math.max(-.15, v)); x = c(x); y = c(y); card.style.setProperty('--ry', ((x - .5) * 46).toFixed(2) + 'deg'); card.style.setProperty('--rx', ((.5 - y) * 34).toFixed(2) + 'deg'); card.style.setProperty('--fx', x * 100 + '%'); card.style.setProperty('--fy', y * 100 + '%'); card.classList.remove('live'); };
+  const rest = () => { down = null; card.classList.remove('held'); card.style.removeProperty('--ry'); card.style.removeProperty('--rx'); card.classList.add('live'); };
+  stage.onpointerdown = e => { down = e.pointerId; card.classList.add('held'); try { stage.setPointerCapture(e.pointerId); } catch {} stage.onpointermove(e); };
+  stage.onpointermove = e => { if (down !== e.pointerId && e.pointerType !== 'mouse') return; const r = stage.getBoundingClientRect(); lean((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
+  stage.onpointerup = stage.onpointercancel = stage.onpointerleave = rest;
+  const close = () => { if (!hold) return; hold = null; const g = move(true), done = () => { from.style.visibility = ''; $('#bigcard')?.style.removeProperty('visibility'); el.remove(); }; el.classList.add('out'); g ? g.finished.then(done, done) : done(); $('#bigcard')?.focus({ preventScroll: true }); };
+  hold = { tilt: (x, y) => { if (down == null) lean(.5 + (x - .5) * 1.1, .5 + (y - .5) * 1.1); }, close, back: () => { if (history.state?.hold) history.back(); else close(); },
+    show: (fin, sub, key) => { card.dataset.fin = fin; el.querySelector('.hold-sub').textContent = sub; el.querySelectorAll('[data-see]').forEach(t => t.setAttribute('aria-pressed', t.dataset.see === key)); } };
+  el.onclick = e => { const see = e.target.closest('[data-see]'); if (see) { pc.v = see.dataset.see; pc.redraw?.(); return; } if (e.target.closest('.hold-x')) hold?.back(); };
+  try { history.pushState({ ...(history.state || {}), hold: 1 }, ''); } catch {}
+  pc.show(); el.querySelector('.hold-x').focus({ preventScroll: true });
+}
+addEventListener('popstate', e => { if (hold && !e.state?.hold) hold.close(); });
+addEventListener('keydown', e => {
+  if (!hold) return;
+  if (e.key === 'Escape') { e.stopImmediatePropagation(); hold.back(); }
+  if (e.key === 'Tab') { const f = [...document.querySelectorAll('.hold button')], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); }
+}, true);
 async function openCard(cardId, set, details, fx, redraw) {
   let d = details?.[cardId];
   // the page behind redraws only if something changed while the card was open, and only once the sheet has
@@ -1474,7 +1725,9 @@ async function openCard(cardId, set, details, fx, redraw) {
     sheetBody.innerHTML = `<div class="cs">
       <div class="cs-head"><h2 id="sheet-title">${esc(brief.name)}</h2>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · <span class="num">${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}</span>${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p></div>
-      <div class="stage"><span class="art foil live" id="bigcard">${bigImg(brief.image, brief.name)}<span class="noimg">No picture of this card yet</span></span></div>
+      <div class="stage"><span class="art fin live" id="bigcard" ${brief.image ? `role="button" tabindex="0" aria-label="Hold ${esc(brief.name)} full screen"` : ''}>${bigImg(brief.image, brief.name)}<span class="noimg">No picture of this card yet</span>${brief.image ? '<i class="fx fx-r"><i></i></i><i class="fx fx-t"><i></i></i><i class="fx-g"></i>' : ''}</span></div>
+      ${priced.length > 1 ? `<div class="vsee"><div class="pc-vtabs" role="group" aria-label="Show the card as">${priced.map(x => `<button data-see="${esc(x.v.key)}" aria-label="${esc(x.v.label)}">${esc(vShort(x.v))}</button>`).join('')}</div></div>` : ''}
+      <p class="finnote small" id="finnote" aria-live="polite"></p>
       <div class="vrows">
       ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
         <div class="vr ${q ? 'on' : ''}">
@@ -1503,11 +1756,26 @@ async function openCard(cardId, set, details, fx, redraw) {
       <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(niceDate(d.pricing.tcgplayer.updated)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
     </div>`;
     save(true);
+    pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main?.v.key || priced[0]?.v.key;
+    pc.show = () => {
+      const x = priced.find(y => y.v.key === pc.v) || priced[0], f = finishOf(d, x?.v), b = $('#bigcard'); if (!b) return;
+      b.dataset.fin = f; b.classList.toggle('wotc', WOTC.test(setId));
+      $('#finnote').textContent = `${x.v.label}${brief.image ? ' · ' + FINISH_NOTE[f] : ''}`;
+      hold?.show(f, `${x.v.label}${x.pr ? ' · ' + aud(x.pr.aud) : ''}`, pc.v);
+      sheetBody.querySelectorAll('[data-see]').forEach(t => t.setAttribute('aria-pressed', t.dataset.see === pc.v));
+    };
+    if (hold) $('#bigcard').style.visibility = 'hidden';
+    pc.show();
     if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
     const big = $('#bigcard'), stage = big.parentElement;
     sharpen(big);
-    const tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); };
+    pc.redraw = () => { pc.show(); if ($('#pchart')) drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); };
+    const tilt = pc.tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); hold?.tilt(x, y); };
     stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
+    const lift = () => { if (brief.image) openHold(big, pc, { name: brief.name, tabs: sheetBody.querySelector('.vsee')?.outerHTML || '' }); };
+    let px = 0, py = 0; stage.onpointerdown = e => { px = e.clientX; py = e.clientY; };
+    big.onclick = e => { if (Math.hypot(e.clientX - px, e.clientY - py) < 10) lift(); };
+    big.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); lift(); } };
     stage.onpointerleave = () => { big.style.removeProperty('--ry'); big.style.removeProperty('--rx'); big.classList.add('live'); };
   };
   if (sheet.hidden) openSheet('', redraw); else onSheetClose = redraw || null;
@@ -1525,9 +1793,23 @@ async function openCard(cardId, set, details, fx, redraw) {
     for (const [v, list] of Object.entries(byV)) CPH[cardId + '|' + v] = list;
     if (!sheet.hidden && openCard.current === openedFor) render();
   });
+  // tilt the phone and the card tilts with it (Android; iPhone only allows this after a permission prompt, so there it's touch only)
+  if (window.DeviceOrientationEvent && !DeviceOrientationEvent.requestPermission && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    let b0 = null, g0 = null, raf = 0, last = null;
+    const lean = e => {
+      if (sheet.hidden || openCard.current !== cardId) { removeEventListener('deviceorientation', lean); return; }
+      if (e.beta == null || e.gamma == null) return;
+      if (b0 == null) { b0 = e.beta; g0 = e.gamma; }
+      // the resting angle drifts towards however you're holding the phone now
+      b0 += (e.beta - b0) * .02; g0 += (e.gamma - g0) * .02; last = e;
+      raf ||= requestAnimationFrame(() => { raf = 0; const c = v => Math.min(1, Math.max(0, .5 + v / 44)), x = c(last.gamma - g0), y = c(last.beta - b0); if (Math.abs(x - .5) + Math.abs(y - .5) > .03 || !$('#bigcard')?.classList.contains('live')) pc.tilt?.(x, y); });
+    };
+    addEventListener('deviceorientation', lean);
+  }
   sheetBody.onclick = e => {
+    const see = e.target.closest('[data-see]'); if (see) { pc.v = see.dataset.see; pc.redraw?.(); return; }
     const b = e.target.closest('[data-step]');
-    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop; render(); sheet.querySelector('.sheet-panel').scrollTop = st; }
+    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop, first = +b.dataset.step > 0 && qty(cardId, b.dataset.v) === 1; if (first) pc.v = b.dataset.v; render(); sheet.querySelector('.sheet-panel').scrollTop = st; if (first) { $('.stage').classList.add('claim'); sheetBody.querySelector(`[data-step='1'][data-v="${CSS.escape(b.dataset.v)}"]`)?.closest('.vr')?.classList.add('claimed'); } }
     if (e.target.closest('#wantbtn')) {
       if (S.want[cardId]) { delete S.want[cardId]; toast('Removed from your want list'); }
       else { const vs = variantsFor(cardId, d, setId), miss = vs.find(v => !qty(cardId, v.key)) || vs[0]; S.want[cardId] = { v: (pc.v && vs.some(v => v.key === pc.v)) ? pc.v : miss?.key || 'normal', target: null, at: today(), name: brief.name, image: brief.image || d?.image || '' }; toast('Added to your want list'); }
