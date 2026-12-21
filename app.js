@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v30'; // keep in step with the cache name in sw.js
+const BUILD = 'v31'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -852,7 +852,9 @@ async function getMon(n, force) {
   for (const c of Array.isArray(byName) ? byName : []) if (!seen.has(c.id) && dexOfName(c.name).includes(n)) { seen.add(c.id); cards.push(c); }
   return { ...(byDex || {}), cards };
 }
-const POPULAR = [25, 6, 133, 197, 94, 151, 384, 249, 448, 150, 143, 700];
+// a card with great art for each, so there's something to look at before you've collected any
+const POPULAR = { 25: 'sv/sv08/238', 6: 'sv/sv03.5/199', 133: 'sv/sv08.5/167', 197: 'sv/sv08.5/161', 94: 'sv/sv05/193', 151: 'sv/sv04.5/232', 384: 'swsh/swsh7/218', 249: 'swsh/swsh12/186', 448: 'me/me01/179', 150: 'sv/sv10/231', 143: 'sv/sv04.5/202', 700: 'sv/sv08.5/156' };
+const popularTiles = () => Object.keys(POPULAR).map(Number).filter(n => !isFollowed(n)).map(n => monTile(n)).join('');
 const MONSUM = 'mb-monsum';
 const monSums = () => { try { return JSON.parse(localStorage.getItem(MONSUM)) || {}; } catch { return {}; } };
 function saveMonSum(n, s) { const all = monSums(); all[n] = s; try { localStorage.setItem(MONSUM, JSON.stringify(all)); } catch {} }
@@ -865,12 +867,26 @@ async function setIndex() {
 const cardSetId = c => c.localId && c.id.endsWith('-' + c.localId) ? c.id.slice(0, -(c.localId.length + 1)) : setOf(c.id);
 const isFollowed = n => !!S.mons?.[n];
 const monTabs = on => `<div class="segtabs" role="tablist"><a href="#/sets" role="tab" aria-selected="${on === 'sets'}">Sets</a><a href="#/mons" role="tab" aria-selected="${on === 'mons'}">Pokémon</a><a href="#/colls" role="tab" aria-selected="${on === 'colls'}">Collections</a></div>`;
-function monRow(n, sum) {
-  const c = sum?.cards, p = c?.[1] ? pct(c[0], c[1]) : null;
-  return `<a class="setrow monrow" href="#/mon/${n}">
-    ${sum?.img ? `<span class="mthumb">${artImg(sum.img, 'low')}</span>` : `<span class="dexno num">${dexNo(n)}</span>`}
-    <div class="tx"><h3>${esc(dexName(n))}</h3><p class="num">${c ? `<span class="of">${c[0]}/${c[1]}</span> cards` : sum?.total ? `${sum.total} cards` : 'Open to see every card'}</p>${p != null ? `<div class="bar" aria-hidden="true"><i style="width:${p}%"></i></div>` : ''}</div>
-    ${sum?.value ? `<span class="val num">${aud(sum.value)}</span>` : '<span></span>'}</a>`;
+// the Pokémon's own card, not a Trainer that mentions it (Charizard Spirit Link)
+function monPic(name, cards) {
+  const own = new RegExp('(^|\\s)' + normName(name) + '( (ex|gx|v|vmax|vstar|star))?$'), pics = [...cards].reverse().filter(c => c.image);
+  return (pics.find(c => own.test(normName(c.name))) || pics[0])?.image || '';
+}
+// a Pokémon is shown by its artwork: the picture from its best card, cropped in past the frame
+function monTile(n, sum) {
+  const c = sum?.cards?.[1] ? sum.cards : null, img = sum?.img || (POPULAR[n] ? 'https://assets.tcgdex.net/en/' + POPULAR[n] : '');
+  return `<a class="montile" href="#/mon/${n}" ${img ? '' : `data-need="${n}"`}><span class="mt-no num" aria-hidden="true">${dexNo(n)}</span>${artImg(img, 'high')}
+    <span class="mt-tx"><b>${esc(dexName(n))}</b>${c ? `<span class="num">${c[0]}/${c[1]}${sum.value ? ' · ' + money(sum.value) : ''}</span><span class="bar" aria-hidden="true"><i style="width:${pct(c[0], c[1])}%"></i></span>` : ''}</span></a>`;
+}
+// Pokémon you haven't opened yet have no picture saved, so find one
+function dressMons(box, max = 8) {
+  const tok = routeToken;
+  return pool([...box.querySelectorAll('[data-need]')].slice(0, max), 3, async a => {
+    if (tok !== routeToken || !a.isConnected) return;
+    const n = +a.dataset.need, mon = await getMon(n).catch(() => null), idx = mon && await setIndex().catch(() => null);
+    const img = idx && monPic(dexName(n), mon.cards.filter(c => idx[cardSetId(c)]));
+    if (img && a.isConnected) { a.removeAttribute('data-need'); a.querySelector('.mt-no').insertAdjacentHTML('afterend', artImg(img, 'high')); }
+  });
 }
 async function viewMons(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('mons')}
@@ -880,18 +896,22 @@ async function viewMons(tok) {
   if (tok !== routeToken) return;
   const sums = monSums(), box = $('#monlist');
   const followed = Object.keys(S.mons || {}).map(Number).sort((a, b) => (S.mons[b].t || 0) - (S.mons[a].t || 0));
+  let dressT;
   const render = raw => {
+    clearTimeout(dressT);
     const q = normName(raw), qn = /^#?\d+$/.test(raw.trim()) ? parseInt(raw.replace('#', ''), 10) : null;
     if (!q) {
-      box.innerHTML = `${followed.length ? `<div class="sec"><h2>Collecting</h2><span class="small">${followed.length}</span></div>${followed.map(n => monRow(n, sums[n])).join('')}` : `<div class="hint"><div><b>Collect one Pokémon</b><br>Pick a Pokémon to see every card it has ever had, across every set and promo, oldest first. Tick what you own just like in a set.</div></div>`}
-        <div class="sec" style="margin-top:22px"><h2>Popular picks</h2></div>
-        <div class="chips">${POPULAR.filter(n => !isFollowed(n)).map(n => `<a class="chip" href="#/mon/${n}">${esc(dexName(n))}</a>`).join('')}</div>`;
+      box.innerHTML = `${followed.length ? `<div class="sec"><h2>Collecting</h2><span class="small">${followed.length}</span></div><div class="mongrid">${followed.map(n => monTile(n, sums[n])).join('')}</div>` : `<div class="hint"><div><b>Collect one Pokémon</b><br>Pick a Pokémon to see every card it has ever had, across every set and promo, oldest first. Tick what you own just like in a set.</div></div>`}
+        <div class="sec"><h2>Popular picks</h2></div>
+        <div class="mongrid sm">${popularTiles()}</div>`;
+      dressMons(box);
       return;
     }
     const hits = [];
     dex.forEach((name, i) => { const n = i + 1, nn = normName(name); if (qn === n || nn.includes(q)) hits.push([qn === n ? -1 : nn.startsWith(q) ? 0 : 1, n]); });
     hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    box.innerHTML = hits.length ? hits.slice(0, 40).map(([, n]) => monRow(n, sums[n])).join('') : '<div class="empty" style="margin-top:20px">No Pokémon match that.</div>';
+    box.innerHTML = hits.length ? `<div class="mongrid">${hits.slice(0, 40).map(([, n]) => monTile(n, sums[n])).join('')}</div>` : '<div class="empty" style="margin-top:20px">No Pokémon match that.</div>';
+    clearTimeout(dressT); dressT = setTimeout(() => dressMons(box), 400);
   };
   render('');
   $('#q').addEventListener('input', e => render(e.target.value));
@@ -912,9 +932,7 @@ async function viewMon(n, tok) {
   await Promise.all(cards.map(async c => { const hit = mem.get('card:' + c.id) || await idb.get('card:' + c.id); if (hit) { details[c.id] = hit.v; if (!mem.has('card:' + c.id)) mem.set('card:' + c.id, hit); } }));
   if (tok !== routeToken) return;
   const stale = cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
-  // the Pokémon's own card, not a Trainer that mentions it (Charizard Spirit Link)
-  const own = new RegExp('(^|\\s)' + normName(name) + '( (ex|gx|v|vmax|vstar|star))?$'), pics = [...cards].reverse().filter(c => c.image);
-  const hero = monSums()[n]?.img || (pics.find(c => own.test(normName(c.name))) || pics[0])?.image;
+  const hero = monSums()[n]?.img || monPic(name, cards);
   monUI.q = '';
   const followBtn = () => `<button class="binderbtn followbtn" id="follow" aria-pressed="${isFollowed(n)}">${isFollowed(n) ? '✓ Collecting' : '+ Collect'}</button>`;
   view.innerHTML = `
@@ -1147,13 +1165,14 @@ async function viewBinder(tok) {
     <div id="alerts"></div>
     ${S.pending.length ? `<p class="note">${S.pending.length} imported ${S.pending.length === 1 ? 'row is' : 'rows are'} waiting for ${S.pending.length === 1 ? 'its' : 'their'} set to reach the card database. <a href="#/settings">Review</a></p>` : ''}
     ${sums.length > 4 ? `<div class="sec"><h2>All your sets</h2><a href="#/sets">Every set</a></div>
-      <div class="setgrid">${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setRow(id, s.name, s.logo, s)).join('')}</div>` : ''}
-    ${monIds.length ? `<div class="sec"><h2>Pokémon</h2><a href="#/mons">All Pokémon</a></div><div class="setgrid">${monIds.map(n => monRow(n, monSums()[n])).join('')}</div>` : ''}
-    ${colls.length ? `<div class="sec"><h2>Your collections</h2><a href="#/colls">All collections</a></div><div class="setgrid">${colls.map(collRow).join('')}</div>` : ''}
+      <div class="setgrid">${sums.sort((a, b) => b[1].t - a[1].t).map(([id, s]) => setTile(id, s.name, s.logo, s)).join('')}</div>` : ''}
+    ${monIds.length ? `<div class="sec"><h2>Pokémon</h2><a href="#/mons">All Pokémon</a></div><div class="mongrid" id="homemons">${monIds.map(n => monTile(n, monSums()[n])).join('')}</div>` : ''}
+    ${colls.length ? `<div class="sec"><h2>Your collections</h2><a href="#/colls">All collections</a></div><div class="covergrid">${colls.map(collTile).join('')}</div>` : ''}
     ${top.length ? `<div class="sec"><h2>Most valuable</h2><span class="small">Tap a card for details</span></div>${fan}` : ''}
     ${valuePanel}
     <div id="extras"></div>
     ${nothing ? '' : `<p class="small homefoot">${fx.fallback ? 'Exchange rate offline, using an estimate. ' : ''}US market prices converted at 1 USD = ${fx.AUD.toFixed(3)} AUD (${esc(niceDate(fx.date))}). A guide, not local sale prices.</p>`}`;
+  if (monIds.length) dressMons($('#homemons'));
   { const sh = $('#shelf'); if (sh) { sh.scrollLeft = shelfX; sh.addEventListener('scroll', () => { viewBinder.x = sh.scrollLeft; }, { passive: true }); } }
   $('#valchip') && ($('#valchip').onclick = () => $('#value').scrollIntoView({ behavior: 'smooth' }));
   fillHomeExtras(fx, tok);
@@ -1191,23 +1210,19 @@ async function refreshSetValues(fx, onProg) {
   if (ok) save();
   return ok > 0;
 }
-function setRow(id, name, logo, sum, count) {
-  // logo on the left so you know the set at a glance; progress as a bar. Master progress when it's known (the set has
-  // been opened once), otherwise the base set count from the background pricing
-  const b = sum?.base, m = sum?.master;
-  const src = setLogoSrc(id, logo);
-  const logoEl = `<div class="logo">${src ? `<img src="${esc(src)}" alt="" loading="lazy" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}${setBadge(name, src)}</div>`;
-  const of = r => `<span class="of">${r[0]}/${r[1]}</span>`;
-  let line, p = null;
-  if (m && m[1]) { p = pct(m[0], m[1]); line = m[0] >= m[1] ? '<span class="tick" aria-hidden="true">✓</span>Master set complete' : `Master ${of(m)}${b ? ` · Base ${of(b)}` : ''}`; }
-  else if (b && b[1]) { p = pct(b[0], b[1]); line = `Base set ${of(b)}`; }
-  else line = count ? `${count.official} cards${count.total > count.official ? ` + ${count.total - count.official} secret` : ''}` : esc(id);
-  return `<a class="setrow" href="#/set/${encodeURIComponent(id)}">
-    ${logoEl}
-    <div class="tx"><h3>${esc(name)}</h3><p class="num">${line}</p>${p != null ? `<div class="bar" aria-hidden="true"><i style="width:${p}%"></i></div>` : ''}</div>
-    ${sum?.value ? `<span class="val num">${aud(sum.value)}</span>` : '<span></span>'}</a>`;
+// a set to browse: its logo, lit by its own colours
+function setTile(id, name, logo, sum, count) {
+  // master progress when it's known (the set has been opened once), otherwise the base set count from the background pricing
+  const b = sum?.base, m = sum?.master, r = m?.[1] ? m : b?.[1] ? b : null, src = setLogoSrc(id, logo);
+  const line = r ? (r === m && r[0] >= r[1] ? '<span class="tick" aria-hidden="true">✓</span>Master complete' : `${r[0]}/${r[1]}${r === b ? ' base' : ''}`)
+    : count ? `${count.total || count.official} cards` : esc(id);
+  return `<a class="settile" href="#/set/${encodeURIComponent(id)}">
+    <span class="logo">${src ? `<img class="st-glow" src="${esc(src)}" alt="" loading="lazy" onerror="this.remove()"><img class="st-logo" src="${esc(src)}" alt="" loading="lazy" ${LOCAL_LOGOS.has(id) ? '' : `data-png="${esc(logo)}.png"`} onerror="logoFail(this)">` : ''}${setBadge(name, src)}</span>
+    <span class="st-tx"><b>${esc(name)}</b><span class="num">${line}</span></span>${r ? `<span class="bar" aria-hidden="true"><i style="width:${pct(r[0], r[1])}%"></i></span>` : ''}</a>`;
 }
-
+// the sets you're working on, as their binders
+const setCovers = list => `<div class="strip">${list.map(([id, s]) => { const m = s.master?.[1] ? s.master : s.base, left = m ? m[1] - m[0] : 0;
+  return `<a class="st-item" href="#/set/${encodeURIComponent(id)}"><span class="sh-cover">${binderCover(id, s.name, s.logo, s, { small: true })}</span><b>${esc(s.name)}</b><span class="num">${left > 0 ? left + ' to go' : 'Complete'}${m === s.base ? ', base set' : ''}</span></a>`; }).join('')}</div>`;
 /* ---------- all sets ---------- */
 const seriesOpen = new Map(); // series you opened or closed, kept while the app is open
 async function viewSets(tok) {
@@ -1221,12 +1236,11 @@ async function viewSets(tok) {
     q = normName(q);
     // the sets you're collecting come first, so you don't have to dig through every series for them
     const mine = q ? [] : Object.entries(S.summaries).filter(([id]) => Object.keys(S.cards).some(c => c.startsWith(id + '-'))).sort((a, b) => b[1].t - a[1].t);
-    box.innerHTML = (mine.length ? `<details class="serie" data-s="mine" ${seriesOpen.has('mine') ? (seriesOpen.get('mine') ? 'open' : '') : 'open'}><summary><h2>Collecting</h2><span>${mine.length} ${mine.length === 1 ? 'set' : 'sets'}</span></summary>
-        <div class="setgrid">${mine.map(([id, sm]) => setRow(id, sm.name, sm.logo, sm)).join('')}</div></details>` : '') + series.map((s, i) => {
+    box.innerHTML = (mine.length ? `<div class="sec"><h2>Collecting</h2><span class="small">${mine.length}</span></div>${setCovers(mine)}` : '') + series.map((s, i) => {
       const sets = [...(s.sets || [])].reverse().filter(x => !q || normName(x.name).includes(q) || x.id.toLowerCase().includes(q));
       if (!sets.length) return '';
       return `<details class="serie" data-s="${esc(s.id)}" ${q || (seriesOpen.has(s.id) ? seriesOpen.get(s.id) : i < 2) ? 'open' : ''}><summary><h2>${esc(s.name)}</h2><span>${sets.length} ${sets.length === 1 ? 'set' : 'sets'}</span></summary>
-        <div class="setgrid">${sets.map(x => setRow(x.id, x.name, x.logo, S.summaries[x.id], x.cardCount)).join('')}</div></details>`;
+        <div class="setgrid">${sets.map(x => setTile(x.id, x.name, x.logo, S.summaries[x.id], x.cardCount)).join('')}</div></details>`;
     }).join('') || '<div class="empty" style="margin-top:20px">No sets match that.</div>';
   };
   render('');
@@ -1235,11 +1249,17 @@ async function viewSets(tok) {
 }
 
 /* ---------- custom collections ---------- */
-function collRow(c) {
+// a collection's cover is made from what's in it: the best cards, fanned out in the front window
+function collCover(c, small) {
+  const worth = ([id, e]) => Object.entries(e.v || {}).reduce((t, [v, q]) => t + (lastPrice(id + '|' + v) || 0) * q, 0);
+  const pics = Object.entries(c.cards || {}).filter(([, e]) => e.img).sort((a, b) => worth(b) - worth(a) || (b[1].at || 0) - (a[1].at || 0)).slice(0, 3).map(([, e]) => e.img);
+  return `<span class="cover coll ${small ? 'sm' : ''}">${pics[0] ? `<img class="cv-wash" src="${esc(imgUrl(pics[0], 'low'))}" alt="" onerror="this.remove()">` : ''}
+    <span class="cv-name">${esc(c.name)}</span>
+    <span class="cv-fan n${pics.length}">${pics.map(p => `<span>${artImg(p, 'low')}</span>`).join('') || '<span></span>'}</span></span>`;
+}
+function collTile(c) {
   const n = collCount(c), v = collValue(c);
-  const img = Object.values(c.cards || {}).sort((a, b) => (b.at || 0) - (a.at || 0)).find(e => e.img)?.img;
-  return `<a class="setrow collrow" href="#/coll/${esc(c.id)}"><span class="mthumb">${artImg(img, 'low')}</span>
-    <div class="tx"><h3>${esc(c.name)}</h3><p class="num">${n} ${n === 1 ? 'card' : 'cards'}</p></div>${v >= 0.01 ? `<span class="val num">${aud(v)}</span>` : ''}</a>`;
+  return `<a class="st-item" href="#/coll/${esc(c.id)}" aria-label="${esc(c.name)}, ${n} ${n === 1 ? 'card' : 'cards'}"><span class="sh-cover">${collCover(c, true)}</span><span class="num">${n} ${n === 1 ? 'card' : 'cards'}${v >= 0.01 ? ' · ' + money(v) : ''}</span></a>`;
 }
 // while you're filling a collection, a bar above the tabs says which one, from any screen
 function drawAddBar(here) {
@@ -1255,7 +1275,7 @@ async function viewColls(tok) {
   const all = collList();
   view.innerHTML = `<div class="hdr"><h1 class="title">Sets</h1></div>${monTabs('colls')}
     <form class="newcoll" id="newcoll"><input class="field plain" name="name" maxlength="40" placeholder="Name it, e.g. Pink Pokémon" aria-label="Name a new collection" autocomplete="off" required><button class="btn pri">Create</button></form>
-    ${all.length ? `<div class="sec"><h2>Your collections</h2><span class="small">${all.length}</span></div>${all.map(collRow).join('')}`
+    ${all.length ? `<div class="sec"><h2>Your collections</h2><span class="small">${all.length}</span></div><div class="covergrid">${all.map(collTile).join('')}</div>`
       : `<div class="hint"><div><b>Make a collection of your own</b><br>Group cards any way you like, such as Pink Pokémon or one artist's work. Copies you add are kept apart from their sets, so they never tick off a card or count toward a master set.</div></div>`}`;
   $('#newcoll').onsubmit = e => { e.preventDefault(); const id = makeColl(new FormData(e.target).get('name')); if (id) location.hash = '#/coll/' + id; };
 }
@@ -1274,12 +1294,12 @@ async function viewColl(id, tok) {
   let q = '';
   const col0 = S.colls[id], hero = Object.values(col0.cards || {}).sort((a, b) => (b.at || 0) - (a.at || 0)).find(e => e.img)?.img;
   view.innerHTML = `
-    <header class="shero">
-      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'high'))}')"` : ''}></div>
+    <header class="shero covered">
+      <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'low'))}')"` : ''}></div>
       <a class="back" href="#/colls" aria-label="Back to collections">‹</a>
       <button class="binderbtn" id="copts" aria-label="Collection options">Options</button>
-      <h1 class="title" id="ctitle">${esc(col0.name)}</h1>
-      <p class="sub num" id="csub"></p>
+      <div class="sh-top"><span class="sh-cover" id="collcover" aria-hidden="true"></span>
+        <div class="sh-head"><h1 class="title" id="ctitle">${esc(col0.name)}</h1><p class="sub num" id="csub"></p></div></div>
     </header>
     <div class="collbar"><button class="btn pri" id="addcards">+ Add cards</button><span class="small">Kept apart from your sets</span></div>
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
@@ -1288,6 +1308,7 @@ async function viewColl(id, tok) {
   const draw = () => {
     const col = S.colls[id]; if (!col) { location.hash = '#/colls'; return; }
     $('#ctitle').textContent = col.name;
+    { const cover = collCover(col, true), box = $('#collcover'); if (box._cover !== cover) box.innerHTML = box._cover = cover; }
     let value = 0, count = 0;
     let rows = Object.entries(col.cards || {}).map(([cid, e]) => {
       const d = details[cid], vrows = Object.entries(e.v || {}).filter(([, n]) => n > 0).map(([k, n]) => {
@@ -1687,6 +1708,7 @@ async function openCard(cardId, set, details, fx, redraw) {
   // finished sliding away: rebuilding a 250 card grid in the same moment made the close stutter
   if (redraw) { const was = redraw, fresh = !d; redraw = () => { if (!fresh && edits === sheetEdits) return; const tok = routeToken; setTimeout(() => { if (tok === routeToken) was(); }, 280); }; }
   if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
+  sawCard(cardId, d);
   fx = fx || await getFx();
   await getDex();
   if (d && !d.dexId?.length && d.category === 'Pokemon') { const ns = dexOfName(d.name); if (ns.length) d = { ...d, dexId: ns }; } // new sets arrive without Pokédex numbers
@@ -1888,28 +1910,44 @@ function setMenu(set, getModel, redraw) {
 }
 
 /* ---------- search ---------- */
+// cards you've looked at lately, on this device only
+const RECENT = 'mb-recent';
+const recentCards = () => { try { return JSON.parse(localStorage.getItem(RECENT)) || []; } catch { return []; } };
+function sawCard(id, d) {
+  if (!d?.image) return;
+  try { localStorage.setItem(RECENT, JSON.stringify([{ id, name: d.name, img: d.image }, ...recentCards().filter(c => c.id !== id)].slice(0, 12))); } catch {}
+}
+function searchIdle() {
+  const seen = recentCards();
+  return `${seen.length ? `<div class="sec"><h2>Recently viewed</h2></div><div class="strip">${seen.map(c => `<button class="rc-card" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.img)}</button>`).join('')}</div>` : ''}
+    <div class="sec"><h2>Popular Pokémon</h2><a href="#/mons">All Pokémon</a></div><div class="mongrid sm">${popularTiles()}</div>`;
+}
 async function viewSearch(tok) {
   view.innerHTML = `<div class="hdr"><h1 class="title">Search</h1></div>
     <form id="sf" class="srow"><input class="field" id="sq" type="search" placeholder="Card name, e.g. Mew ex" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Card name"><button type="button" class="iconbtn scanbtn" id="scan" aria-label="Scan a card with your camera" title="Scan a card"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="8.5" y="7" width="7" height="10" rx="1.2"/></svg></button></form>
-    ${S.seen?.scanHint ? '' : `<button class="scancta" id="scancta"><b>Price check a card with your camera</b><span>Scan it in a store, even if you don't know the set.</span></button>`}<div class="grid" id="sres"></div>`;
+    ${S.seen?.scanHint ? '' : `<button class="scancta" id="scancta"><b>Price check a card with your camera</b><span>Scan it in a store, even if you don't know the set.</span></button>`}<div id="sidle"></div><div class="grid" id="sres"></div>`;
+  getDex().then(() => { if (tok === routeToken) $('#sidle').innerHTML = searchIdle(); });
+  const idle = on => { $('#sidle').hidden = !on; $('#scancta') && ($('#scancta').hidden = !on); };
+  let last = '';
   $('#scan').onclick = () => openScanner();
   $('#scancta') && ($('#scancta').onclick = () => { (S.seen ||= {}).scanHint = 1; save(); openScanner(); });
   const run = async q => {
-    if (q.length < 2) return;
+    last = q; idle(q.length < 2);
+    if (q.length < 2) { $('#sres').innerHTML = ''; return; }
     $('#sres').innerHTML = '<p class="loading" style="grid-column:1/-1">Searching…</p>';
     const res = await cached('search:' + q.toLowerCase(), `${API}/cards?name=${encodeURIComponent(q)}`, DAY).catch(() => []);
-    if (tok !== routeToken) return;
+    if (tok !== routeToken || q !== last) return;
     const setIx = await setIndex().catch(() => ({}));
-    if (tok !== routeToken) return;
+    if (tok !== routeToken || q !== last) return;
     const num = id => parseInt(String(id).replace(/^\D+/, ''), 10) || 0;
     const list = (res || []).map(c => ({ ...c, setId: cardSetId(c) }))
       .sort((a, b) => (setIx[b.setId]?.o ?? -1) - (setIx[a.setId]?.o ?? -1) || num(a.localId) - num(b.localId))
       .slice(0, 120).map(c => ({ ...c, setName: setIx[c.setId]?.name || c.setName }));
-    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile ${own ? 'some' : 'none'}"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span><span class="ln">${esc(c.localId)}</span>${own ? '<span class="pr">Owned</span>' : ''}</div><div class="sn" title="${esc(c.setName || c.setId)} #${esc(c.localId)}">${esc(c.setName || c.setId)}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
+    $('#sres').innerHTML = list.length ? list.map(c => { const own = !!S.cards[c.id]; return `<div class="tile some"><button class="art" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, ${own ? 'owned, ' : ''}details">${artImg(c.image)}<span class="noimg">${esc(c.name)}</span><span class="no">${esc(c.localId)}</span></button><div class="meta"><span class="nm">${esc(c.name)}</span><span class="ln">${esc(c.localId)}</span>${own ? '<span class="ownpill">Owned</span>' : ''}</div><div class="sn" title="${esc(c.setName || c.setId)} #${esc(c.localId)}">${esc(c.setName || c.setId)}</div></div>`; }).join('') : '<div class="empty" style="grid-column:1/-1">No cards found.</div>';
   };
   $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
   let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
-  $('#sres').addEventListener('click', e => { const b = e.target.closest('.art'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
+  view.addEventListener('click', e => { if (tok !== routeToken) return; const b = e.target.closest('.art,.rc-card'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
 }
 
 /* ---------- scan a card with the camera ---------- */
