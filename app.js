@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v35'; // keep in step with the cache name in sw.js
+const BUILD = 'v36'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -22,6 +22,11 @@ const pct = (a, b) => b ? Math.floor(a / b * 1000) / 10 : 0;
 const normNum = s => String(s ?? '').trim().split('/')[0].replace(/^0+(?=.)/, '').toUpperCase();
 const normName = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim();
 const slug = s => normName(s).replace(/ /g, '-');
+
+/* ---------- icons ---------- */
+// two kinds. pin(): an enamel pin, cream line around a glossy colour, for things. ui(): one plain bold line, for small controls
+const pin = (name, tone, cls = '') => `<svg class="pin ${cls}" style="--en:url(#en-${tone})" viewBox="0 0 256 256" aria-hidden="true">${MB_ICONS.pin[name]}</svg>`;
+const ui = name => `<svg class="ui" viewBox="0 0 256 256" aria-hidden="true">${MB_ICONS.ui[name]}</svg>`;
 
 /* ---------- toast ---------- */
 let toastT;
@@ -533,7 +538,7 @@ async function fillHomeExtras(fx, tok) {
   const mrow = x => { const d = meta[x.id]; const c = x.abs > 0 ? 'up' : 'down'; return `<button class="mover" data-card="${esc(x.id)}"><span class="mthumb">${artImg(d?.image, 'low')}</span><span class="mname">${esc(d?.name || x.id)}<span class="small">${esc(keyShort(x.v))} · ${aud(x.now)}</span></span><span class="mchg ${c}">${c === 'up' ? '▲' : '▼'} ${Math.abs(x.pct).toFixed(1)}%</span></button>`; };
   // a price alert sits up top; movers and the want list come after your sets
   const al = $('#alerts');
-  if (al) { al.innerHTML = hits.length ? `<button class="alertbar" data-jump="want"><b>🔔 ${hits.length} want list ${hits.length === 1 ? 'card is' : 'cards are'} under your price</b><span>${hits.slice(0, 2).map(r => esc(r.name)).join(', ')}${hits.length > 2 ? ' and more' : ''}</span></button>` : ''; al.onclick = e => { if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' }); }; }
+  if (al) { al.innerHTML = hits.length ? `<button class="alertbar" data-jump="want">${pin('bell-ringing', 'gold')}<b>${hits.length} want list ${hits.length === 1 ? 'card is' : 'cards are'} under your price</b><span>${hits.slice(0, 2).map(r => esc(r.name)).join(', ')}${hits.length > 2 ? ' and more' : ''}</span></button>` : ''; al.onclick = e => { if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' }); }; }
   box.innerHTML = `
     ${mv.up.length || mv.down.length ? `<div class="sec"><h2>Movers this week</h2><span class="small">Your cards</span></div>
       <div class="movers">${mv.up.length ? `<div class="mcol"><div class="mhd up">Up</div>${mv.up.map(mrow).join('')}</div>` : ''}${mv.down.length ? `<div class="mcol"><div class="mhd down">Down</div>${mv.down.map(mrow).join('')}</div>` : ''}</div>` : ''}
@@ -541,7 +546,7 @@ async function fillHomeExtras(fx, tok) {
     ${want.length ? `<div class="wantlist">${want.map(r => `<button class="wrow ${r.hit ? 'hit' : ''}" data-card="${esc(r.id)}"><span class="mthumb">${artImg(r.image, 'low')}</span>
         <span class="mname">${esc(r.name)}<span class="small">${esc(r.set)}${r.set ? ' · ' : ''}${esc(keyShort(r.w.v))}</span></span>
         <span class="wprice"><b class="num">${r.pr ? aud(r.pr.aud) : '–'}</b><span class="small">${r.w.target != null ? (r.hit ? 'under ' : 'alert under ') + aud(r.w.target) : 'no alert set'}</span></span></button>`).join('')}</div>`
-      : `<div class="wempty">Tap <b>♡ Add to want list</b> on any card to track it here. Set a price and the app flags it when the market drops under it.</div>`}`;
+      : `<div class="wempty">Tap <b>Add to want list</b> on any card to track it here. Set a price and the app flags it when the market drops under it.</div>`}`;
   box.onclick = e => {
     const c = e.target.closest('[data-card]'); if (c) { openCard(c.dataset.card, null, null, fx, () => route()); return; }
     if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' });
@@ -669,13 +674,13 @@ async function viewSetBinder(id, tok) {
   const blankPage = () => { const [c, r] = POCKETS[binderUI.size]; return `<div class="bv-ph"><span></span><span></span></div><div class="bv-grid">${'<div class="bv-pocket empty"></div>'.repeat(c * r)}</div>`; };
   view.innerHTML = `
     <div class="bv-top">
-      <a class="bv-back back" href="#/" aria-label="Back">‹</a>
+      <a class="bv-back back" href="#/" aria-label="Back">${ui('caret-left')}</a>
       <div class="bv-ttl"><h1>${esc(sum0?.name || 'Binder')}</h1><span class="small" id="bv-count">Opening…</span></div>
-      <a class="iconbtn" href="#/set/${encodeURIComponent(id)}" aria-label="Show as a checklist" title="Checklist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l1.5 1.5L8.5 5M4 13l1.5 1.5 3-3M4 19.5L5.5 21l3-3M12 6.5h8M12 13h8M12 19.5h8"/></svg></a>
-      <button class="iconbtn" id="bv-opts" aria-label="Binder layout" title="Layout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg></button>
+      <a class="iconbtn" href="#/set/${encodeURIComponent(id)}" aria-label="Show as a checklist" title="Checklist">${ui('list-checks')}</a>
+      <button class="iconbtn" id="bv-opts" aria-label="Binder layout" title="Layout">${ui('grid-four')}</button>
     </div>
     <div class="book" id="book"><div class="bk-board" id="bk-board"></div><div class="bk-stage" id="bk-stage"></div><div class="bk-rings" aria-hidden="true"><i></i><i></i><i></i></div></div>
-    <div class="bk-index" id="bk-index"><button class="iconbtn" id="bv-prev" aria-label="Previous page">‹</button><div class="bk-scrub"><div class="bk-ticks" id="bk-ticks" aria-hidden="true"></div><input type="range" id="bk-range" min="0" max="0" step="1" value="0" aria-label="Page"></div><button class="iconbtn" id="bv-next" aria-label="Next page">›</button></div>
+    <div class="bk-index" id="bk-index"><button class="iconbtn" id="bv-prev" aria-label="Previous page">${ui('caret-left')}</button><div class="bk-scrub"><div class="bk-ticks" id="bk-ticks" aria-hidden="true"></div><input type="range" id="bk-range" min="0" max="0" step="1" value="0" aria-label="Page"></div><button class="iconbtn" id="bv-next" aria-label="Next page">${ui('caret-right')}</button></div>
     <p class="bk-pg num" id="bv-pg" aria-live="polite"></p>`;
   const book = $('#book'), stage = $('#bk-stage'), range = $('#bk-range');
   let two = false, slots = [], n = 1, page = resume?.page || 0, turn = null, coverEl = null;
@@ -995,11 +1000,11 @@ async function viewMon(n, tok) {
   const stale = cards.filter(c => { const h = mem.get('card:' + c.id); return !details[c.id] || !h || Date.now() - h.t > TTL.card; });
   const hero = monSums()[n]?.img || monPic(name, cards);
   monUI.q = '';
-  const followBtn = () => `<button class="binderbtn followbtn" id="follow" aria-pressed="${isFollowed(n)}">${isFollowed(n) ? '✓ Collecting' : '+ Collect'}</button>`;
+  const followBtn = () => `<button class="binderbtn followbtn" id="follow" aria-pressed="${isFollowed(n)}">${isFollowed(n) ? ui('check') + 'Collecting' : ui('plus') + 'Collect'}</button>`;
   view.innerHTML = `
     <header class="shero covered">
       <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'low'))}')"` : ''}></div>
-      <a class="back" href="#/mons" aria-label="Back to Pokémon">‹</a>
+      <a class="back" href="#/mons" aria-label="Back to Pokémon">${ui('caret-left')}</a>
       ${followBtn()}
       <div class="sh-top">
         ${hero ? `<span class="sh-sleeve"><img src="${esc(imgUrl(hero, 'high'))}" alt="" onerror="this.parentElement.remove()"></span>` : ''}
@@ -1354,7 +1359,7 @@ async function viewColl(id, tok) {
   view.innerHTML = `
     <header class="shero covered">
       <div class="wash ${hero ? '' : 'fallback'}" ${hero ? `style="background-image:url('${esc(imgUrl(hero, 'low'))}')"` : ''}></div>
-      <a class="back" href="#/colls" aria-label="Back to collections">‹</a>
+      <a class="back" href="#/colls" aria-label="Back to collections">${ui('caret-left')}</a>
       <button class="binderbtn" id="copts" aria-label="Collection options">Options</button>
       <div class="sh-top"><span class="sh-cover" id="collcover" aria-hidden="true"></span>
         <div class="sh-head"><h1 class="title" id="ctitle">${esc(col0.name)}</h1><p class="sub num" id="csub"></p></div></div>
@@ -1447,7 +1452,7 @@ const skeleton = label => `<div class="skel" role="status" aria-label="${esc(lab
 
 /* ---------- shared card list toolbar ---------- */
 // filters and find stay pinned while you scroll; sort, layout and options sit in a quiet row above the cards
-const ICON_FIND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>';
+const ICON_FIND = ui('magnifying-glass');
 function toolsHTML({ place, label, sorts, filters = true, more = '' }) {
   return `<div class="tools ${filters ? '' : 'finding'}" id="tools">
       <div class="toolrow">
@@ -1458,7 +1463,7 @@ function toolsHTML({ place, label, sorts, filters = true, more = '' }) {
     </div>
     <div class="listbar"><span class="pk"><select class="sortby" id="sort" aria-label="Sort cards">${sorts}</select></span><span class="small" id="lcount" aria-live="polite"></span><div class="ctl">
       <button class="iconbtn" id="layout"></button>
-      ${more ? `<button class="iconbtn" id="more" aria-label="${esc(more)}" title="${esc(more)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>` : ''}
+      ${more ? `<button class="iconbtn" id="more" aria-label="${esc(more)}" title="${esc(more)}">${ui('dots-three')}</button>` : ''}
     </div></div>`;
 }
 // a new filter starts from its first card, and the cards you can see are dealt in one after another (only those, so it
@@ -1530,7 +1535,7 @@ async function viewSet(id, tok) {
   view.innerHTML = `
     <header class="shero covered">
       <div class="wash ${heroCard ? '' : 'fallback'}" ${heroCard ? `style="background-image:url('${esc(imgUrl(heroCard, 'low'))}')"` : ''}></div>
-      <a class="back" href="#/sets" aria-label="Back to all sets">‹</a>
+      <a class="back" href="#/sets" aria-label="Back to all sets">${ui('caret-left')}</a>
       <div class="sh-top">
         <a class="sh-cover" id="setcover" href="#/binder/${encodeURIComponent(set.id)}" aria-label="Open the ${esc(set.name)} binder">${binderCover(set.id, set.name, set.logo, S.summaries[set.id], { small: true, wash: heroCard })}</a>
         <div class="sh-head"><h1 class="title">${esc(set.name)}</h1>
@@ -1679,11 +1684,11 @@ function cardTile(r) {
 
 /* ---------- sheets ---------- */
 const settingsOpen = new Set(); // rows you've opened, kept while the app is open
-const ic = d => `<span class="si" aria-hidden="true"><svg viewBox="0 0 24 24">${d}</svg></span>`;
+const ic = ([name, tone]) => pin(name, tone, 'si');
 // a row that opens in place: what it is on the left, how it's set now on the right
 const row = (id, icon, title, now, body, open) => `<details class="srw" id="${id}" ${open || settingsOpen.has(id) ? 'open' : ''}><summary>${ic(icon)}<b>${title}</b><span class="sv">${now}</span></summary><div class="sb">${body}</div></details>`;
 // a row that does something straight away
-const TRASH = '<path d="M5 7h14M9.500 7V4.500h5V7M7 7l.800 12.500h8.400L17 7M10.300 10.500v5.500M13.700 10.500v5.500"/>';
+const TRASH = ['trash', 'red'];
 const actRow = (id, icon, title, now = '', cls = '') => `<button type="button" class="srw srl ${cls}" id="${id}">${ic(icon)}<b>${title}</b><span class="sv">${now}</span></button>`;
 const sheet = $('#sheet'), sheetBody = $('#sheet-body');
 let onSheetClose = null, sheetEdits = 0;
@@ -1747,7 +1752,7 @@ function openHold(from, pc, info) {
   if (hold) return;
   const el = document.createElement('div'); el.className = 'hold'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', info.name);
   const src = from.querySelector('img')?.currentSrc || '', still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  el.innerHTML = `${src ? `<img class="hold-wash" src="${esc(src)}" alt="">` : ''}<button class="iconbtn hold-x" aria-label="Put the card back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  el.innerHTML = `${src ? `<img class="hold-wash" src="${esc(src)}" alt="">` : ''}<button class="iconbtn hold-x" aria-label="Put the card back">${ui('x')}</button>
     <div class="hold-stage"></div>
     <div class="hold-foot"><b>${esc(info.name)}</b><span class="hold-sub"></span>${info.tabs}</div>`;
   const card = from.cloneNode(true); card.removeAttribute('id'); card.removeAttribute('role'); card.removeAttribute('tabindex'); card.removeAttribute('aria-label'); card.classList.remove('claim');
@@ -1810,7 +1815,7 @@ async function openCard(cardId, set, details, fx, redraw) {
         <div class="sec"><h2>${adding ? 'Add to ' + esc(S.colls[adding].name) : 'Custom collections'}</h2>${adding ? '<button data-colldone>Done adding</button>' : all.length ? '<a href="#/colls">All</a>' : ''}</div>
         ${mine.map(({ c, v, q }) => { const vv = vlabel(v), pr = vprice(v); return `<div class="cr">
           <a class="crn" href="#/coll/${esc(c.id)}"><b>${esc(c.name)}</b><span class="small">${esc(vShort(vv))} ${esc(vv.label)}${pr ? ' · ' + aud(pr.aud) : ''}</span></a>
-          <div class="step"><button data-cstep="-1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One less in ${esc(c.name)}">−</button><output>${q}</output><button data-cstep="1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One more in ${esc(c.name)}">+</button></div></div>`; }).join('')}
+          <div class="step"><button data-cstep="-1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One less in ${esc(c.name)}">${ui('minus')}</button><output>${q}</output><button data-cstep="1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One more in ${esc(c.name)}">${ui('plus')}</button></div></div>`; }).join('')}
         <form class="form addc" id="addc">
           <div class="addrow">${adding ? `<input type="hidden" name="c" value="${esc(adding)}">` : all.length ? `<label class="pk">Collection<select name="c">${all.map(c => `<option value="${esc(c.id)}" ${c.id === pick ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New collection…</option></select></label>` : '<input type="hidden" name="c" value="+">'}
           ${priced.length > 1 ? `<label class="pk">Version<select name="v">${priced.map(x => `<option value="${esc(x.v.key)}">${esc(vShort(x.v))} ${esc(x.v.label)}</option>`).join('')}</select></label>` : `<input type="hidden" name="v" value="${esc(priced[0]?.v.key || 'normal')}">`}</div>
@@ -1833,7 +1838,7 @@ async function openCard(cardId, set, details, fx, redraw) {
           <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
           ${(() => { const pd = S.paid[ok]; if (!pd || (pd.paid == null && (!pd.grade || pd.grade === 'Raw'))) return ''; const pl = pd.paid != null && pr ? pr.aud - pd.paid : null; const c = pl == null || Math.abs(pl) < 0.005 ? 'flat' : pl > 0 ? 'up' : 'down';
             return `<div class="vpl">${pd.grade && pd.grade !== 'Raw' ? `<span class="grade">${esc(pd.grade)}</span>` : ''}${pd.paid != null ? `<span>Paid ${aud(pd.paid)}</span>` : ''}${pl != null ? `<span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(pl))}${pd.paid ? ` (${Math.abs(pl / pd.paid * 100).toFixed(0)}%)` : ''}${q > 1 ? ' each' : ''}</span>` : ''}${pd.grade && pd.grade !== 'Raw' && S.priceOverride[ok] == null ? '<span class="small">Graded: set your own price for a true value</span>' : ''}</div>`; })()}
-          <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">−</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">+</button></div>
+          <div class="step"><button data-step="-1" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">${ui('minus')}</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">${ui('plus')}</button></div>
           <details><summary>Paid, grade and own price</summary><div class="ovgrid">
             <label>I paid (each)<input type="number" inputmode="decimal" step="0.01" min="0" data-paid="${esc(ok)}" value="${esc(S.paid[ok]?.paid ?? '')}" placeholder="AUD"></label>
             <label class="pk">Grade<select data-grade="${esc(ok)}">${GRADES.map(g => `<option ${(S.paid[ok]?.grade || 'Raw') === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
@@ -1843,7 +1848,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       <details class="addv"><summary>+ Add another version</summary><form class="form" id="addv"><label>Name it<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form></details>
       </div>
       ${collUI.adding && S.colls[collUI.adding] ? collBlock() : ''}
-      <div class="cs-acts"><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${S.want[cardId] ? '♥ On your want list' : '♡ Add to want list'}</button></div>
+      <div class="cs-acts"><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${pin('heart', S.want[cardId] ? 'red' : 'none')}${S.want[cardId] ? 'On your want list' : 'Add to want list'}</button></div>
       ${d?.dexId?.length ? `<div class="monlinks">${d.dexId.filter(n => location.hash !== '#/mon/' + n).map(n => `<a href="#/mon/${n}">Every ${esc(dexName(n))} card<span aria-hidden="true">›</span></a>`).join('')}</div>` : ''}
       ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
         <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
@@ -1955,17 +1960,17 @@ function setMenu(set, getModel, redraw) {
   const missV = getModel().rows.reduce((a, r) => a + r.vrows.filter(v => !v.q).length, 0), missB = getModel().rows.filter(r => isBase(r.c, set) && !r.ownedAny).length;
   openSheet(`<h2 id="sheet-title" class="title">${esc(set.name)}</h2>
     <div class="sgroup">
-      ${actRow('shareset', '<path d="M12 15V4M8 7.500L12 3.500l4 4M6 11.500v8h12v-8"/>', 'Share this set', 'What you have and need')}
-      ${actRow('copymiss', '<rect x="8.500" y="8.500" width="11" height="11.500" rx="2"/><path d="M15.500 5.500v-1h-11v11.500h1"/>', 'Copy missing list', `${missV} ${missV === 1 ? 'version' : 'versions'}`)}
-      ${actRow('copybase', '<path d="M8.500 6.500H20M8.500 12H20M8.500 17.500H20M4 6.500h.5M4 12h.5M4 17.500h.5"/>', 'Copy missing base set', `${missB} ${missB === 1 ? 'card' : 'cards'}`)}
+      ${actRow('shareset', ['export', 'teal'], 'Share this set', 'What you have and need')}
+      ${actRow('copymiss', ['clipboard-text', 'sky'], 'Copy missing list', `${missV} ${missV === 1 ? 'version' : 'versions'}`)}
+      ${actRow('copybase', ['cards', 'violet'], 'Copy missing base set', `${missB} ${missB === 1 ? 'card' : 'cards'}`)}
     </div><textarea class="out" id="missout" hidden readonly></textarea>
     <div class="sgroup">
-      ${row('extrarow', '<rect x="4" y="6.500" width="10.500" height="14" rx="1.800"/><path d="M8 3.500h10a2 2 0 0 1 2 2V17M9.250 11v5M6.750 13.500h5"/>', 'Extra versions', rules.length ? `${rules.length} added` : '', `<p>Some sets have extra reverse holo patterns, such as Poké Ball and Master Ball. Add one and it shows as a new button under every card of the rarities you tick.</p>
+      ${row('extrarow', ['stack-plus', 'pink'], 'Extra versions', rules.length ? `${rules.length} added` : '', `<p>Some sets have extra reverse holo patterns, such as Poké Ball and Master Ball. Add one and it shows as a new button under every card of the rarities you tick.</p>
         ${rules.length ? `<ul class="rules">${rules.map(r => `<li>${esc(r.label)} <span class="small">(${r.rarities?.length ? esc(r.rarities.join(', ')) : 'all cards'})</span> <button class="linkbtn" data-delrule="${esc(r.key)}">Remove</button></li>`).join('')}</ul>` : ''}
         <form class="form" id="rule"><label>Name it<input type="text" name="label" required maxlength="40" placeholder="Poké Ball reverse"></label>
         <div><div class="small" style="margin-bottom:6px">Add it to these rarities ${rarities.length ? '' : '(loading, leave empty for all)'}</div><div class="checks">${rarities.map(r => `<label><input type="checkbox" name="r" value="${esc(r)}" ${/^(common|uncommon|rare)$/i.test(r) ? 'checked' : ''}><span>${esc(r.charAt(0).toUpperCase() + r.slice(1).toLowerCase())}</span></label>`).join('')}</div></div>
         <button class="btn pri">Add to set</button></form>`)}
-      ${actRow('refresh', '<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500v4h-4"/>', 'Reload card data', 'Refreshes daily')}
+      ${actRow('refresh', ['arrows-clockwise', 'blue'], 'Reload card data', 'Refreshes daily')}
     </div>`, redraw);
   sheetBody.onclick = async e => {
     const dr = e.target.closest('[data-delrule]'), id = e.target.closest('button')?.id;
@@ -2227,12 +2232,12 @@ function openScanner() {
   if (scanner) return;
   const back = document.activeElement, el = document.createElement('div'); el.className = 'scan'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Scan a card');
   el.innerHTML = `<div class="scanview"><video playsinline muted autoplay></video><div class="scanframe" aria-hidden="true"><i><canvas hidden></canvas><b></b></i></div></div>
-    <div class="scan-top"><button class="iconbtn" data-x aria-label="Close the scanner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="scan-top"><button class="iconbtn" data-x aria-label="Close the scanner">${ui('x')}</button>
       <p class="scanmsg" role="status">Starting camera…</p>
-      <button class="iconbtn" data-torch aria-pressed="false" aria-label="Light" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5.5 13.5H11L10 21l7.5-10.5H12z"/></svg></button></div>
-    <div class="scan-bar"><label class="scan-side" tabindex="0" role="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3.5 2.5L16 12l4.5 4"/></svg>Photo<input type="file" accept="image/*" hidden></label>
+      <button class="iconbtn" data-torch aria-pressed="false" aria-label="Light" hidden>${pin('lightning', 'gold')}</button></div>
+    <div class="scan-bar"><label class="scan-side" tabindex="0" role="button">${pin('image-square', 'sky')}Photo<input type="file" accept="image/*" hidden></label>
       <button class="shutter" aria-label="Scan this card" disabled></button>
-      <button class="scan-side" data-type><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14h8"/></svg>Type it</button></div>
+      <button class="scan-side" data-type>${pin('keyboard', 'violet')}Type it</button></div>
     <section class="scan-res" aria-live="polite" hidden></section>`;
   sheet.before(el); document.body.style.overflow = 'hidden';
   const $s = q => el.querySelector(q), vid = $s('video'), msg = $s('.scanmsg'), res = $s('.scan-res'), shot = $s('.scanframe canvas'), shutter = $s('.shutter');
@@ -2483,31 +2488,31 @@ async function viewSettings(tok) {
     <section class="scloud">${wash ? `<img class="scloud-wash" src="${esc(imgUrl(wash, 'low'))}" alt="" onerror="this.remove()">` : ''}<div id="cloudbox"></div></section>
     <h2 class="sgh">Family and friends</h2>
     <div class="sgroup">
-      ${row('hhrow', '<circle cx="9" cy="8.5" r="3.3"/><path d="M3 19.5c.4-3.6 2.8-5.5 6-5.5s5.600 1.900 6 5.500M15.500 5.600a3.300 3.300 0 0 1 0 5.800M17.500 14.400c2 .8 3.200 2.500 3.500 5.100"/>', 'Shared collection', '', '<div id="hhbox"></div>')}
-      ${row('sharerow', '<path d="M10 14a4.200 4.200 0 0 0 6 0l3-3a4.200 4.200 0 0 0-6-6l-1 1M14 10a4.200 4.200 0 0 0-6 0l-3 3a4.200 4.200 0 0 0 6 6l1-1"/>', 'Share links', links ? `${links} on` : 'None on', `<div id="sharebox">${sharesPanelHTML()}</div>`)}
+      ${row('hhrow', ['users-three', 'blue'], 'Shared collection', '', '<div id="hhbox"></div>')}
+      ${row('sharerow', ['link', 'teal'], 'Share links', links ? `${links} on` : 'None on', `<div id="sharebox">${sharesPanelHTML()}</div>`)}
     </div>
     <h2 class="sgh">Your collection</h2>
     <div class="sgroup">
-      ${row('improw', '<path d="M12 4v11M7.500 10.500L12 15l4.500-4.500M4.500 19.500h15"/>', 'Import from Collectr', S.pending.length ? `${S.pending.length} waiting` : '', `<p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
+      ${row('improw', ['tray-arrow-down', 'violet'], 'Import from Collectr', S.pending.length ? `${S.pending.length} waiting` : '', `<p>In Collectr, export your portfolio to CSV, then choose the file here. Cards are matched by set and card number, with the card name as a backup.</p>
         <div class="row"><label class="btn pri" for="csvfile">Choose CSV file</label><input type="file" id="csvfile" accept=".csv,text/csv" hidden></div>
         <div id="impres"></div>
         ${S.pending.length ? `<div class="note">${S.pending.length} ${S.pending.length === 1 ? 'row' : 'rows'} from earlier imports ${S.pending.length === 1 ? 'is' : 'are'} waiting for their set to be added to the card database.
           <div class="row" style="margin-top:8px"><button class="btn" id="retry">Try matching again</button><button class="btn ghost" id="showpend">Show them</button><button class="btn ghost" id="droppend">Discard</button></div><div id="pendlist"></div></div>` : ''}`, S.pending.length)}
-      ${row('bakrow', '<path d="M5 4.500h11l3.500 3.500v11.500h-15v-15zM8 4.500v5h7v-5M8 19.500v-6h8v6"/>', 'Backup file', `${nCards.toLocaleString('en-AU')} ${nCards === 1 ? 'card' : 'cards'}`, `<p>${signedIn ? 'A file copy of your collection' : 'Without cloud backup your collection lives in this browser only. Download a copy now and then'}, to keep or to move to another device.</p>
+      ${row('bakrow', ['floppy-disk', 'sky'], 'Backup file', `${nCards.toLocaleString('en-AU')} ${nCards === 1 ? 'card' : 'cards'}`, `<p>${signedIn ? 'A file copy of your collection' : 'Without cloud backup your collection lives in this browser only. Download a copy now and then'}, to keep or to move to another device.</p>
         <div class="row"><button class="btn pri" id="exp">Download</button><button class="btn" id="copyexp">Copy</button><label class="btn" for="impfile">Restore from a file</label><input type="file" id="impfile" accept=".json,application/json" hidden></div>
         <textarea class="out" id="expout" hidden readonly></textarea>`)}
     </div>
     <h2 class="sgh">Prices</h2>
     <div class="sgroup">
-      <label class="srw srl pk">${ic('<path d="M12.500 3.500H20a.500.500 0 0 1 .500.500v7.500L11.800 20.200a1.500 1.500 0 0 1-2.100 0l-5.900-5.900a1.500 1.500 0 0 1 0-2.100z"/><circle cx="16" cy="8" r="1.300"/>')}<b>Price source</b><select id="src" class="sv"><option value="tcgplayer">TCGplayer, US</option><option value="cardmarket">Cardmarket, EU</option></select></label>
-      <label class="srw srl">${ic('<path d="M4 8.500h15l-3.500-3.500M20 15.500H5l3.500 3.500"/>')}<b>1 USD in AUD</b><input type="number" class="sv num" id="fxo" step="0.0001" min="0.5" max="3" inputmode="decimal" placeholder="${fx.manual ? 'Live rate' : fx.AUD.toFixed(4) + ' live'}" value="${esc(S.settings.fxOverride ?? '')}"></label>
+      <label class="srw srl pk">${ic(['tag', 'pink'])}<b>Price source</b><select id="src" class="sv"><option value="tcgplayer">TCGplayer, US</option><option value="cardmarket">Cardmarket, EU</option></select></label>
+      <label class="srw srl">${ic(['currency-circle-dollar', 'green'])}<b>1 USD in AUD</b><input type="number" class="sv num" id="fxo" step="0.0001" min="0.5" max="3" inputmode="decimal" placeholder="${fx.manual ? 'Live rate' : fx.AUD.toFixed(4) + ' live'}" value="${esc(S.settings.fxOverride ?? '')}"></label>
     </div>
     <p class="small sgn">No free source offers Australian prices, so values are US or EU market prices converted at the daily rate${fx.date ? ` (${esc(niceDate(fx.date))})` : ''}. Treat them as a guide, and set your own price on a card when you know the local value.</p>
     <h2 class="sgh">App</h2>
     <div class="sgroup">
-      <button class="srw srl" id="fpsbtn" role="switch" aria-checked="${!!fpsMeter.on}">${ic('<path d="M4.500 17a8.500 8.500 0 1 1 15 0M12 14l3.500-4.500"/><circle cx="12" cy="14.500" r="1.300"/>')}<b>Speed meter</b><i class="sw" aria-hidden="true"></i></button>
-      <button class="srw srl" id="clrcache">${ic('<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500v4h-4"/>')}<b>Reload card data</b><span class="sv">Keeps your cards</span></button>
-      ${row('wiperow', '<path d="M5 7h14M9.500 7V4.500h5V7M7 7l.800 12.500h8.400L17 7M10.300 10.500v5.500M13.700 10.500v5.500"/>', 'Delete my collection', '', '<p>Removes every card, want and price you\'ve entered.</p><button class="btn danger" id="wipe">Delete my collection</button>')}
+      <button class="srw srl" id="fpsbtn" role="switch" aria-checked="${!!fpsMeter.on}">${ic(['gauge', 'orange'])}<b>Speed meter</b><i class="sw" aria-hidden="true"></i></button>
+      <button class="srw srl" id="clrcache">${ic(['arrows-clockwise', 'blue'])}<b>Reload card data</b><span class="sv">Keeps your cards</span></button>
+      ${row('wiperow', TRASH, 'Delete my collection', '', '<p>Removes every card, want and price you\'ve entered.</p><button class="btn danger" id="wipe">Delete my collection</button>')}
     </div>
     <p class="small sfoot"><img src="icons/icon.svg" alt="" width="34" height="34">Master Binder ${BUILD}<br>Card data and images from TCGdex, exchange rates from Frankfurter.<br>Not affiliated with or endorsed by The Pokémon Company.</p>`;
   view.querySelectorAll('details.srw').forEach(d => d.addEventListener('toggle', () => settingsOpen[d.open ? 'add' : 'delete'](d.id)));
@@ -2527,13 +2532,13 @@ async function viewSettings(tok) {
     const st = cloud.status(); if (!st.signedIn) renderHousehold(null);
     if (!st.enabled) { box.innerHTML = `<h2>Cloud backup</h2><p>Not set up yet. Once it is, sign in here to back up and sync your collection.</p>`; return; }
     if (!st.signedIn) {
-      box.innerHTML = `<p class="sstate off">Only on this device</p><h2>Back up your collection</h2><p>Sign in and it's saved and synced across your devices. We'll email you a link, so there's no password.</p>
+      box.innerHTML = `<p class="sstate">${pin('cloud-slash', 'gold')}Only on this device</p><h2>Back up your collection</h2><p>Sign in and it's saved and synced across your devices. We'll email you a link, so there's no password.</p>
         <form class="form" id="cloudform"><label>Email<input type="email" name="email" required autocomplete="email" inputmode="email" placeholder="you@example.com"></label><button class="btn pri">Email me a sign-in link</button></form><p class="small" id="cloudmsg"></p>`;
       $('#cloudform').onsubmit = async e => { e.preventDefault(); const b = e.target.querySelector('button'), m = $('#cloudmsg'); b.disabled = true; try { await cloud.sendLink(new FormData(e.target).get('email').trim()); m.textContent = 'Check your email and tap the link on this device. It opens the app signed in.'; } catch (err) { m.textContent = err.message; b.disabled = false; } };
       return;
     }
     const when = st.at ? new Date(st.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'not yet';
-    box.innerHTML = `<p class="sstate ${st.state === 'error' ? 'bad' : 'on'}">${st.state === 'syncing' ? 'Syncing…' : st.state === 'error' ? 'Last sync failed' : 'Backed up'}</p><h2>${st.state === 'error' ? 'Your latest changes aren\'t backed up yet' : `${nCards.toLocaleString('en-AU')} ${nCards === 1 ? 'card' : 'cards'} safe in the cloud`}</h2>
+    box.innerHTML = `<p class="sstate">${st.state === 'syncing' ? pin('cloud-arrow-up', 'sky') : st.state === 'error' ? pin('cloud-warning', 'red') : pin('cloud-check', 'green')}${st.state === 'syncing' ? 'Syncing…' : st.state === 'error' ? 'Last sync failed' : 'Backed up'}</p><h2>${st.state === 'error' ? 'Your latest changes aren\'t backed up yet' : `${nCards.toLocaleString('en-AU')} ${nCards === 1 ? 'card' : 'cards'} safe in the cloud`}</h2>
       <p>${st.state === 'error' ? esc(st.lastErr) + '. ' : ''}Last synced ${esc(when)}${st.email ? `, signed in as ${esc(st.email)}` : ''}.</p>
       <div class="row"><button class="btn" id="syncnow">Sync now</button><button class="btn ghost" id="signout">Sign out</button></div>`;
     $('#syncnow').onclick = () => cloud.pull();
