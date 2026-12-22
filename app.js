@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v36'; // keep in step with the cache name in sw.js
+const BUILD = 'v37'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -296,6 +296,28 @@ function moveVersion(cardId, from, to) {
   if (S.want[cardId]?.v === from) S.want[cardId].v = to;
   save();
 }
+// the rarity code collectors use, by the card database's name for the rarity. Where English cards have no accepted code
+// (Radiant, Amazing and so on) it's the plain word. Ordinary rarities aren't here: those cards go by version (N, H, RH).
+const RARITY = {
+  'double rare': ['RR', 'Double Rare'], 'ultra rare': ['UR', 'Ultra Rare'], 'full art trainer': ['UR', 'Ultra Rare'],
+  'illustration rare': ['IR', 'Illustration Rare'], 'special illustration rare': ['SIR', 'Special Illustration Rare'],
+  'hyper rare': ['HR', 'Hyper Rare'], 'mega hyper rare': ['MHR', 'Mega Hyper Rare'], 'mega attack rare': ['MAR', 'Mega Attack Rare'],
+  'black white rare': ['BWR', 'Black White Rare'], 'ace spec rare': ['ACE', 'ACE SPEC Rare'], 'secret rare': ['SR', 'Secret Rare'],
+  'holo rare v': ['V', 'Pokémon V'], 'holo rare vmax': ['VMAX', 'Pokémon VMAX'], 'holo rare vstar': ['VSTAR', 'Pokémon VSTAR'],
+  'shiny rare': ['Shiny', 'Shiny Rare'], 'shiny rare v': ['Shiny', 'Shiny Rare V'], 'shiny rare vmax': ['Shiny', 'Shiny Rare VMAX'], 'shiny ultra rare': ['SSR', 'Shiny Ultra Rare'],
+  'radiant rare': ['Radiant', 'Radiant Rare'], 'amazing rare': ['Amazing', 'Amazing Rare'], 'classic collection': ['CC', 'Classic Collection'],
+  'futuristic rare': ['FUR', 'Futuristic Rare'], 'pikachu rare': ['Pika', 'Pikachu Rare'], 'rgb rare': ['RGB', 'RGB Rare'],
+  'rare holo lv.x': ['LV.X', 'LV.X'], 'rare prime': ['PRIME', 'Pokémon Prime'], 'legend': ['LEGEND', 'Pokémon LEGEND'],
+};
+function rarityOf(d) {
+  const k = String(d?.rarity || '').toLowerCase(); if (RARITY[k]) return RARITY[k];
+  // older sets file their secret rares, ex cards and Gold Stars under plain Rare
+  if (k !== 'rare' || /p$/.test(d.set?.id || '')) return null;
+  const n = d.name || '', top = d.set?.cardCount?.official;
+  if (/ (☆|★|star)( δ)?$/i.test(n)) return ['Star', 'Gold Star'];
+  if (top && /^\d+$/.test(d.localId || '') && +d.localId > top) return RARITY['secret rare'];
+  return /[ -](EX|GX|ex)( δ)?$/.test(n) ? RARITY['ultra rare'] : null;
+}
 function variantsFor(cardId, detail, setId) {
   const list = [];
   const add = (key, label, custom) => { if (!list.some(v => v.key === key)) list.push({ key, label, custom: !!custom }); };
@@ -332,6 +354,9 @@ function variantsFor(cardId, detail, setId) {
   if (fixKeys && !fixKeys.includes('normal') && fixKeys.includes('holo') && qty(cardId, 'normal') && !qty(cardId, 'holo')) moveVersion(cardId, 'normal', 'holo');
   // never hide something the person owns
   for (const k of Object.keys(S.cards[cardId] || {})) add(k, VLABEL[k] || S.names[k] || k.replace(/^[cd]:/, '').replace(/-/g, ' '), !VLABEL[k]);
+  // a special rarity is named on the card's main version. Only the name changes: ticks are still saved under the same key
+  const rare = rarityOf(detail), main = rare && (list.find(v => v.key === 'holo') || list.find(v => v.key === 'normal'));
+  if (main) [main.code, main.label] = rare;
   return list;
 }
 const tcgKey = k => { const n = k.toLowerCase().replace(/[^a-z0-9]/g, ''); if (n.includes('reverse')) return 'reverse'; if (n.includes('1st') || n.includes('first')) return 'firstEdition'; if (n.includes('holo')) return 'holo'; if (n.includes('normal') || n.includes('unlimited')) return 'normal'; return null; };
@@ -498,7 +523,8 @@ function storeSummary(set, m, complete) {
 /* ---------- want list, paid prices, movers, share links ---------- */
 const GRADES = ['Raw', 'PSA 10', 'PSA 9', 'PSA 8', 'PSA 7', 'BGS 10', 'BGS 9.5', 'BGS 9', 'CGC 10', 'CGC 9.5', 'CGC 9', 'Other graded'];
 const setOf = id => id.replace(/-[^-]+$/, '');
-const keyShort = vkey => vShort({ key: vkey, label: VLABEL[vkey] || S.names?.[vkey] || vkey });
+const versionOf = (vkey, d) => (d && variantsFor(d.id, d, cardSetId(d)).find(v => v.key === vkey)) || { key: vkey, label: VLABEL[vkey] || S.names?.[vkey] || vkey };
+const keyShort = (vkey, d) => vShort(versionOf(vkey, d));
 const lastPrice = key => { const ov = S.priceOverride[key]; if (ov != null && ov !== '') return +ov; const h = S.ph[key]; return h?.length ? h[h.length - 1][1] : null; };
 function paidSummary() {
   let paid = 0, value = 0, n = 0;
@@ -535,7 +561,7 @@ async function fillHomeExtras(fx, tok) {
   await pool(metaIds, 6, async id => { try { meta[id] = await getCard(id); } catch {} });
   if (tok !== routeToken) return;
   const hits = want.filter(r => r.hit);
-  const mrow = x => { const d = meta[x.id]; const c = x.abs > 0 ? 'up' : 'down'; return `<button class="mover" data-card="${esc(x.id)}"><span class="mthumb">${artImg(d?.image, 'low')}</span><span class="mname">${esc(d?.name || x.id)}<span class="small">${esc(keyShort(x.v))} · ${aud(x.now)}</span></span><span class="mchg ${c}">${c === 'up' ? '▲' : '▼'} ${Math.abs(x.pct).toFixed(1)}%</span></button>`; };
+  const mrow = x => { const d = meta[x.id]; const c = x.abs > 0 ? 'up' : 'down'; return `<button class="mover" data-card="${esc(x.id)}"><span class="mthumb">${artImg(d?.image, 'low')}</span><span class="mname">${esc(d?.name || x.id)}<span class="small">${esc(keyShort(x.v, d))} · ${aud(x.now)}</span></span><span class="mchg ${c}">${c === 'up' ? '▲' : '▼'} ${Math.abs(x.pct).toFixed(1)}%</span></button>`; };
   // a price alert sits up top; movers and the want list come after your sets
   const al = $('#alerts');
   if (al) { al.innerHTML = hits.length ? `<button class="alertbar" data-jump="want">${pin('bell-ringing', 'gold')}<b>${hits.length} want list ${hits.length === 1 ? 'card is' : 'cards are'} under your price</b><span>${hits.slice(0, 2).map(r => esc(r.name)).join(', ')}${hits.length > 2 ? ' and more' : ''}</span></button>` : ''; al.onclick = e => { if (e.target.closest('[data-jump]')) $('#want')?.scrollIntoView({ behavior: 'smooth' }); }; }
@@ -544,7 +570,7 @@ async function fillHomeExtras(fx, tok) {
       <div class="movers">${mv.up.length ? `<div class="mcol"><div class="mhd up">Up</div>${mv.up.map(mrow).join('')}</div>` : ''}${mv.down.length ? `<div class="mcol"><div class="mhd down">Down</div>${mv.down.map(mrow).join('')}</div>` : ''}</div>` : ''}
     <div class="sec" id="want"><h2>Want list</h2>${want.length ? '<button id="sharewant">Share</button>' : ''}</div>
     ${want.length ? `<div class="wantlist">${want.map(r => `<button class="wrow ${r.hit ? 'hit' : ''}" data-card="${esc(r.id)}"><span class="mthumb">${artImg(r.image, 'low')}</span>
-        <span class="mname">${esc(r.name)}<span class="small">${esc(r.set)}${r.set ? ' · ' : ''}${esc(keyShort(r.w.v))}</span></span>
+        <span class="mname">${esc(r.name)}<span class="small">${esc(r.set)}${r.set ? ' · ' : ''}${esc(keyShort(r.w.v, r.d))}</span></span>
         <span class="wprice"><b class="num">${r.pr ? aud(r.pr.aud) : '–'}</b><span class="small">${r.w.target != null ? (r.hit ? 'under ' : 'alert under ') + aud(r.w.target) : 'no alert set'}</span></span></button>`).join('')}</div>`
       : `<div class="wempty">Tap <b>Add to want list</b> on any card to track it here. Set a price and the app flags it when the market drops under it.</div>`}`;
   box.onclick = e => {
@@ -574,7 +600,7 @@ async function buildShare(kind, scope) {
   if (kind === 'want') {
     const rows = await wantRows(fx);
     return { kind, owner, title: 'Want list', at: today(), stats: { cards: rows.length },
-      cards: rows.map(r => ({ id: r.id, n: r.name, no: r.d?.localId || '', img: r.image, s: r.set, v: [[keyShort(r.w.v), 0, r2(r.pr?.aud)]], t: r.w.target })) };
+      cards: rows.map(r => ({ id: r.id, n: r.name, no: r.d?.localId || '', img: r.image, s: r.set, v: [[keyShort(r.w.v, r.d), 0, r2(r.pr?.aud)]], t: r.w.target })) };
   }
   const ids = Object.keys(S.cards).filter(id => Object.values(S.cards[id]).some(q => q > 0)), det = {};
   await pool(ids, 6, async id => { try { det[id] = await getCard(id); } catch {} });
@@ -1377,7 +1403,8 @@ async function viewColl(id, tok) {
       const d = details[cid], vrows = Object.entries(e.v || {}).filter(([, n]) => n > 0).map(([k, n]) => {
         const pr = priceFor(cid, k, d, fx); if (pr && pr.src !== 'manual') recordPrice(cid + '|' + k, pr.aud);
         if (pr) value += pr.aud * n; count += n;
-        return { key: k, label: VLABEL[k] || S.names[k] || (d && variantsFor(cid, d, cardSetId(d)).find(x => x.key === k)?.label) || k.replace(/^[cd]:/, '').replace(/-/g, ' '), q: n, pr };
+        const known = d && variantsFor(cid, d, cardSetId(d)).find(x => x.key === k);
+        return { key: k, code: known?.code, label: known?.label || VLABEL[k] || S.names[k] || k.replace(/^[cd]:/, '').replace(/-/g, ' '), q: n, pr };
       });
       const worth = vrows.reduce((a, v) => a + (v.pr ? v.pr.aud * v.q : 0), 0);
       return { id: cid, e, d, vrows, worth, name: d?.name || e.name || cid, img: d?.image || e.img || '', set: d?.set?.name || e.set || '', no: d?.localId || e.no || '' };
@@ -1506,14 +1533,16 @@ const FILTERS = [
 ];
 const EMPTY = { all: 'No cards in this set yet.', none: "You've got at least one version of every card. Nice.", partial: 'No half-finished cards.', done: 'No cards complete yet. Tap a version under a card to mark it owned.' };
 // short, readable names for the version buttons under each card
-// collector shorthand for versions: N normal, H holo, RH reverse holo, custom ones by initials (Master Ball reverse = MBR)
+// collector shorthand for versions: a special rarity's own code (IR, SIR, UR), otherwise N normal, H holo, RH reverse holo, custom ones by initials (Master Ball reverse = MBR)
 function vShort(v) {
+  if (v.code) return v.code;
   if (VSHORT[v.key]) return VSHORT[v.key];
   const words = String(v.label || '').replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => w && !/^holo(foil)?$/i.test(w));
   const ini = words.map(w => /^\d/.test(w) ? w : w[0].toUpperCase()).join('');
   return ini.length > 3 ? ini.slice(0, 3) : ini || '?';
 }
 function vName(v) {
+  if (v.code) return v.code;
   const base = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse', firstEdition: '1st Ed', wPromo: 'W Promo' }[v.key];
   if (base) return base;
   const s = v.label.replace(/\b(reverse holo|reverse|holo|holofoil)\b/gi, '').replace(/\s+/g, ' ').trim();
@@ -1544,7 +1573,7 @@ async function viewSet(id, tok) {
       </div>
       <div class="meters" id="meters"></div>
     </header>
-    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>Tap a version to tick it off.</b> The buttons under each card are its versions: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Tap the card for prices and more.<span class="small"><b>Master set</b> counts every version, including reverse holos and secret rares. <b>Base set</b> is one of each numbered card.</span></div><button class="btn" id="hintok">Got it</button></div>`}
+    ${S.seen?.setHint ? '' : `<div class="hint" id="hint"><div><b>Tap a version to tick it off.</b> The buttons under each card are its versions: <b>N</b> normal, <b>H</b> holo, <b>RH</b> reverse holo. Special cards show their rarity instead, like <b>IR</b> illustration rare or <b>SIR</b> special illustration rare. Tap the card for prices and more.<span class="small"><b>Master set</b> counts every version, including reverse holos and secret rares. <b>Base set</b> is one of each numbered card.</span></div><button class="btn" id="hintok">Got it</button></div>`}
     <div class="progress" id="prog" ${stale.length ? '' : 'hidden'}><span id="progtxt">Loading versions and prices</span><div class="bar"><i id="progbar" style="width:0"></i></div></div>
     ${toolsHTML({ place: 'Name or number', label: 'Find a card in this set by name or number', sorts: '<option value="num">Card number</option><option value="price">Price, high to low</option><option value="name">Name, A to Z</option>', more: 'Set options' })}
     <div class="grid v${setUI.view}" id="grid"></div>`;
