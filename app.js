@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v38'; // keep in step with the cache name in sw.js
+const BUILD = 'v39'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -426,29 +426,30 @@ function drawPriceChart(box, cardId, priced, d, fx, pc) {
   const now = cur?.pr?.aud ?? (all.length ? all[all.length - 1][1] : null);
   const cm = d?.pricing?.cardmarket, eurAud = v => v / fx.EUR * fx.AUD;
   const cmRow = cm && ['normal', 'holo', 'reverse'].includes(pc.v) ? (pc.v === 'reverse' ? [cm['avg7-holo'], cm['avg30-holo']] : [cm.avg7, cm.avg30]) : null;
-  const tabs = priced.filter(x => x.pr || series(cardId + '|' + x.v.key).length);
   const delta = pts.length >= 2 ? { abs: pts[pts.length - 1][1] - pts[0][1], from: pts[0][0] } : null;
   if (delta) delta.pct = pts[0][1] ? delta.abs / pts[0][1] * 100 : 0;
   const dCls = !delta || Math.abs(delta.abs) < 0.005 ? 'flat' : delta.abs > 0 ? 'up' : 'down';
   const deltaTxt = delta ? `${dCls === 'flat' ? '' : dCls === 'up' ? '▲ ' : '▼ '}${aud(Math.abs(delta.abs))} (${Math.abs(delta.pct).toFixed(1)}%) <span>since ${esc(fmtDay(delta.from))}</span>` : '';
   const vals = pts.map(p => p[1]), lo = vals.length ? Math.min(...vals) : null, hi = vals.length ? Math.max(...vals) : null;
+  const filling = collUI.adding && S.colls[collUI.adding]; // you're filling a custom collection, so that gets the main button
+  const q = qty(cardId, pc.v), k = esc(pc.v), own = S.paid[cardId + '|' + pc.v], graded = own?.grade && own.grade !== 'Raw', gain = own?.paid != null && now != null ? now - own.paid : null;
+  const gc = gain == null || Math.abs(gain) < 0.005 ? 'flat' : gain > 0 ? 'up' : 'down', title = cur?.v.label || '';
+  box.classList.toggle('own', q > 0); box.classList.toggle('fresh', !!pc.fresh); pc.fresh = false;
   box.innerHTML = `
     <div class="pc-head">
-      <div><div class="pc-lbl" id="pc-lbl">${esc(cur ? vShort(cur.v) : '')} market price</div>
+      <div><div class="pc-lbl" id="pc-lbl">${esc(title)}</div>
         <div class="pc-val num" id="pc-val">${now != null ? aud(now) : 'No price'}</div>
         <div class="pc-delta ${dCls}" id="pc-delta">${deltaTxt}</div></div>
-      ${tabs.length > 1 ? `<div class="pc-vtabs" role="group" aria-label="Version">${tabs.map(x => `<button data-pcv="${esc(x.v.key)}" aria-pressed="${x.v.key === pc.v}" aria-label="${esc(x.v.label)}">${esc(vShort(x.v))}</button>`).join('')}</div>` : ''}
+      ${q ? `<div class="step"><button data-step="-1" class="${q === 1 ? 'last' : ''}" data-v="${k}" aria-label="One less ${esc(cur.v.label)}">${ui('minus')}</button><output aria-label="You own ${q}">${q}</output><button data-step="1" data-v="${k}" aria-label="One more ${esc(cur.v.label)}">${ui('plus')}</button></div>`
+        : `<button class="btn ${filling ? '' : 'pri'} addbtn" data-step="1" data-v="${k}" aria-label="Add ${esc(cur.v.label)} to your binder">${ui('plus')}${filling ? 'Add to set' : 'Add'}</button>`}
     </div>
+    ${own && (graded || own.paid != null) ? `<div class="vpl">${graded ? `<span class="grade">${esc(own.grade)}</span>` : ''}${own.paid != null ? `<span>Paid ${aud(own.paid)}</span>` : ''}${gain != null ? `<span class="delta ${gc}">${gc === 'up' ? '▲' : gc === 'down' ? '▼' : ''} ${aud(Math.abs(gain))}${own.paid ? ` (${Math.abs(gain / own.paid * 100).toFixed(0)}%)` : ''}${q > 1 ? ' each' : ''}</span>` : ''}${graded && S.priceOverride[cardId + '|' + pc.v] == null ? '<span class="small">Graded: set your own price for a true value</span>' : ''}</div>` : ''}
     ${all.length >= 2 ? `<div class="pc-plot" id="pc-plot"></div>
-    <div class="pc-ranges" role="group" aria-label="Time range">${RANGES.map(([k]) => `<button data-pcr="${k}" aria-pressed="${k === pc.range}">${k}</button>`).join('')}</div>
+    <div class="pc-ranges" role="group" aria-label="Time range">${RANGES.map(([r]) => `<button data-pcr="${r}" aria-pressed="${r === pc.range}">${r}</button>`).join('')}</div>
     <div class="pc-stats"><div><span>Low</span><b class="num">${aud(lo)}</b></div><div><span>High</span><b class="num">${aud(hi)}</b></div>${cmRow && (cmRow[0] || cmRow[1]) ? `<div><span>Cardmarket 30d</span><b class="num">${cmRow[1] ? aud(eurAud(cmRow[1])) : '–'}</b></div>` : `<div><span>Tracked</span><b class="num">${all.length} days</b></div>`}</div>`
-    : `<div class="pc-empty"><div class="pc-ghost" aria-hidden="true"></div><p><b>History starts today.</b> The app saves this card's price every day, and the chart fills in from tomorrow.</p>
-      ${cmRow && (cmRow[0] || cmRow[1]) ? `<div class="pc-stats"><div><span>Cardmarket 7d avg</span><b class="num">${cmRow[0] ? aud(eurAud(cmRow[0])) : '–'}</b></div><div><span>Cardmarket 30d avg</span><b class="num">${cmRow[1] ? aud(eurAud(cmRow[1])) : '–'}</b></div></div>` : ''}</div>`}`;
-  box.onclick = e => {
-    const v = e.target.closest('[data-pcv]'), r = e.target.closest('[data-pcr]');
-    if (v) { pc.v = v.dataset.pcv; drawPriceChart(box, cardId, priced, d, fx, pc); pc.show?.(); }
-    if (r) { pc.range = r.dataset.pcr; drawPriceChart(box, cardId, priced, d, fx, pc); }
-  };
+    : now == null ? '<p class="pc-note">Nobody lists a price for this version yet. You can set your own under Paid, grade and own price.</p>'
+    : cur?.pr?.src === 'manual' ? '' : '<p class="pc-note">The price chart starts tomorrow, once there are two days to compare.</p>'}`;
+  box.onclick = e => { const r = e.target.closest('[data-pcr]'); if (r) { pc.range = r.dataset.pcr; pc.fresh = true; drawPriceChart(box, cardId, priced, d, fx, pc); } };
   const plot = $('#pc-plot'); if (!plot || pts.length < 2) return;
   const W = plot.clientWidth || 320, H = 150, pad = 8, t0 = +new Date(pts[0][0]), t1 = +new Date(pts[pts.length - 1][0]) || t0 + 1;
   const span = hi - lo || Math.max(hi * 0.1, 1), ylo = lo - span * 0.12, yhi = hi + span * 0.12;
@@ -462,12 +463,12 @@ function drawPriceChart(box, cardId, priced, d, fx, pc) {
       <defs><linearGradient id="pca" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
       <line x1="0" x2="${W}" y1="${base.toFixed(1)}" y2="${base.toFixed(1)}" class="pc-base"/>
       <path d="${area}" fill="url(#pca)"/>
-      <path d="${path}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="${path}" class="pc-line" pathLength="1" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="${xy[xy.length - 1][0].toFixed(1)}" cy="${xy[xy.length - 1][1].toFixed(1)}" r="4" class="pc-end"/>
       <g id="pc-cross" style="display:none"><line y1="0" y2="${H}" class="pc-xl"/><circle r="5" class="pc-dot"/></g>
     </svg><div class="pc-axis"><span>${esc(fmtDay(pts[0][0]))}</span><span>${esc(fmtDay(pts[pts.length - 1][0]))}</span></div>`;
   const cross = plot.querySelector('#pc-cross'), lbl = $('#pc-lbl'), val = $('#pc-val'), dl = $('#pc-delta');
-  const restore = () => { cross.style.display = 'none'; lbl.textContent = `${cur ? vShort(cur.v) : ''} market price`; val.textContent = now != null ? aud(now) : 'No price'; dl.innerHTML = deltaTxt; dl.className = 'pc-delta ' + dCls; };
+  const restore = () => { cross.style.display = 'none'; lbl.textContent = title; val.textContent = now != null ? aud(now) : 'No price'; dl.innerHTML = deltaTxt; dl.className = 'pc-delta ' + dCls; };
   const scrub = e => {
     const r = plot.getBoundingClientRect(), x = Math.min(W, Math.max(0, e.clientX - r.left));
     let k = 0; for (let i = 1; i < xy.length; i++) if (Math.abs(xy[i][0] - x) < Math.abs(xy[k][0] - x)) k = i;
@@ -1774,7 +1775,6 @@ function finishOf(d, v) {
   if (v.key === 'holo' || (v.key !== 'normal' && /holo/i.test((v.label || '') + (d?.rarity || '')))) return 'holo';
   return 'plain';
 }
-const FINISH_NOTE = { plain: 'No foil', holo: 'Foil picture', rev: 'Foil around the picture', full: 'Foil all over' };
 // hold a card: it lifts out of the sheet to fill the screen, and turns under your finger or with the phone
 let hold = null;
 function openHold(from, pc, info) {
@@ -1817,94 +1817,105 @@ async function openCard(cardId, set, details, fx, redraw) {
   // the page behind redraws only if something changed while the card was open, and only once the sheet has
   // finished sliding away: rebuilding a 250 card grid in the same moment made the close stutter
   if (redraw) { const was = redraw, fresh = !d; redraw = () => { if (!fresh && edits === sheetEdits) return; const tok = routeToken; setTimeout(() => { if (tok === routeToken) was(); }, 280); }; }
-  if (!d) { openSheet('<p class="loading">Loading card…</p>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
+  if (!d) { openSheet('<div class="cs"><p class="loading">Loading card…</p></div>', redraw); d = await getCard(cardId).catch(() => null); if (details && d) details[cardId] = d; }
   sawCard(cardId, d);
   fx = fx || await getFx();
   await getDex();
   if (d && !d.dexId?.length && d.category === 'Pokemon') { const ns = dexOfName(d.name); if (ns.length) d = { ...d, dexId: ns }; } // new sets arrive without Pokédex numbers
   const setId = set?.id || d?.set?.id || cardId.replace(/-[^-]+$/, '');
   const brief = set?.cards.find(c => c.id === cardId) || d || { id: cardId, name: cardId };
-  const pc = { v: null, range: '3M' };
-  const render = () => {
-    const vs = variantsFor(cardId, d, setId);
-    const priced = vs.map(v => ({ v, pr: priceFor(cardId, v.key, d, fx) }));
+  const pc = { v: null, range: '3M', fresh: true };
+  let priced = [];
+  const cur = () => priced.find(x => x.v.key === pc.v) || priced[0];
+  const mineIn = () => collList().flatMap(c => Object.entries(c.cards?.[cardId]?.v || {}).filter(([, q]) => q > 0).map(([v, q]) => ({ c, v, q })));
+  // custom collections: copies kept apart from the set. The copy you add is the version picked at the top of the page
+  const collHTML = adding => {
+    const all = collList(), pick = (collUI.last && S.colls[collUI.last] ? collUI.last : all[0]?.id) || '';
+    const vlabel = k => priced.find(p => p.v.key === k)?.v || { key: k, label: VLABEL[k] || S.names[k] || k }, vprice = k => priced.find(p => p.v.key === k)?.pr;
+    return `${mineIn().map(({ c, v, q }) => { const vv = vlabel(v), pr = vprice(v); return `<div class="cr">
+        <a class="crn" href="#/coll/${esc(c.id)}"><b>${esc(c.name)}</b><span class="small">${esc(vv.label)}${pr ? ' · ' + aud(pr.aud) : ''}</span></a>
+        <div class="step"><button data-cstep="-1" class="${q === 1 ? 'last' : ''}" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One less in ${esc(c.name)}">${ui('minus')}</button><output>${q}</output><button data-cstep="1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One more in ${esc(c.name)}">${ui('plus')}</button></div></div>`; }).join('')}
+      <form class="form addc" id="addc">
+        ${adding ? `<input type="hidden" name="c" value="${esc(adding)}">` : all.length ? `<label class="pk">Collection<select name="c">${all.map(c => `<option value="${esc(c.id)}" ${c.id === pick ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New collection…</option></select></label>` : '<input type="hidden" name="c" value="+">'}
+        <label class="newc" ${all.length || adding ? 'hidden' : ''}>${all.length ? 'Name the new collection' : 'Start a collection'}<input type="text" name="name" maxlength="40" placeholder="e.g. Pink Pokémon"></label>
+        <button class="btn ${adding ? 'pri' : ''}">${priced.length > 1 ? `Add a ${esc(cur().v.label)} copy` : 'Add a copy'}</button>
+      </form>
+      <p class="small">Copies in a custom collection are kept apart from the set. They don't tick off this card or count toward its master set.</p>`;
+  };
+  // everything under the price, folded into rows. Each shows its answer on the right, so most never need opening
+  const restHTML = () => {
+    const c = cur(), v = c.v, ok = cardId + '|' + v.key, w = S.want[cardId], wv = w && (priced.find(x => x.v.key === w.v) || priced[0]), hit = w?.target != null && wv?.pr && wv.pr.aud <= w.target;
+    const pd = S.paid[ok], paidNow = [pd?.grade && pd.grade !== 'Raw' ? esc(pd.grade) : '', pd?.paid != null ? aud(pd.paid) : '', S.priceOverride[ok] != null ? 'Own price' : ''].find(Boolean) || '';
+    const adding = collUI.adding && S.colls[collUI.adding] ? collUI.adding : null, ins = [...new Set(mineIn().map(m => m.c.name))], many = priced.length > 1, extra = S.cardCustom[cardId] || [];
+    return `${adding ? `<section class="colls adding" id="colls"><div class="sec"><h2>Add to ${esc(S.colls[adding].name)}</h2><button data-colldone>Done adding</button></div>${collHTML(adding)}</section>` : ''}
+    <div class="sgroup">
+      ${w ? row('wantrow', ['heart', 'bad on'], hit ? 'Under your price' : 'On your want list', w.target != null ? `Alert at ${aud(w.target)}` : 'No alert', `<p>${hit ? `${esc(wv.v.label)} is ${aud(wv.pr.aud)} and your price is ${aud(w.target)}.` : `Set a price and the app tells you when ${many ? `the ${esc(wv.v.label)} version` : 'it'} drops to it.`}</p>
+        <div class="ovgrid one"><label>Alert me at<input type="number" inputmode="decimal" step="0.01" min="0" data-wt value="${esc(w.target ?? '')}" placeholder="AUD"></label></div>
+        <div class="ovrow">${many && w.v !== v.key ? `<button class="linkbtn" data-wv="${esc(v.key)}">Watch ${esc(v.label)} instead</button>` : ''}<button class="linkbtn" id="wantbtn">Take it off my want list</button></div>`)
+        : actRow('wantbtn', 'heart', 'Add to want list')}
+      ${row('paidrow', 'receipt', 'Paid, grade and own price', paidNow, `${many ? `<p>For your ${esc(v.label)} copies.</p>` : ''}<div class="ovgrid">
+        <label>I paid (each)<input type="number" inputmode="decimal" step="0.01" min="0" data-paid="${esc(ok)}" value="${esc(pd?.paid ?? '')}" placeholder="AUD"></label>
+        <label class="pk">Grade<select data-grade="${esc(ok)}">${GRADES.map(g => `<option ${(pd?.grade || 'Raw') === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
+        <label>My own price<input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD"></label></div>`)}
+      ${adding ? '' : row('collrow', 'folder-star', 'Custom collections', ins.length > 1 ? `In ${ins.length}` : esc(ins[0] || ''), collHTML(null))}
+    </div>
+    <div class="sgroup">
+      ${(d?.dexId || []).filter(n => location.hash !== '#/mon/' + n).map(n => `<a class="srw srl" href="#/mon/${n}">${icon('paw-print')}<b>Every ${esc(dexName(n))} card</b><span class="sv">${ui('caret-right')}</span></a>`).join('')}
+      ${row('addvrow', 'stack-plus', 'Add another version', '', `<form class="form" id="addv"><label>Name it<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form>
+        ${extra.map(x => `<button class="linkbtn" data-delv="${esc(x.key)}">Remove ${esc(x.label)}</button>`).join(' ')}`)}
+    </div>
+    <p class="small cs-foot">${c.pr?.native != null ? `${esc(c.pr.src)} ${c.pr.unit === 'USD' ? 'US$' : c.pr.unit === 'EUR' ? '€' : c.pr.unit + ' '}${c.pr.native.toFixed(2)}, converted at 1 USD = ${fx.AUD.toFixed(3)} AUD. ` : c.pr ? 'This is the price you set. ' : ''}${d?.pricing?.tcgplayer?.updated ? 'Updated ' + esc(niceDate(d.pricing.tcgplayer.updated)) + '.' : ''}</p>`;
+  };
+  const tilesHTML = () => priced.map(({ v, pr }) => { const q = qty(cardId, v.key); return `<button data-see="${esc(v.key)}" class="${q ? 'on' : ''}" aria-pressed="${v.key === pc.v}" aria-label="${esc(v.label)}, ${pr ? aud(pr.aud) : 'no price'}, you own ${q}"><span class="vt-c">${esc(vShort(v))}</span><span class="vt-q">${q ? '×' + q : ''}</span><span class="vt-n">${esc(v.label)}</span><b class="num">${pr ? aud(pr.aud) : '–'}</b></button>`; }).join('');
+  // works out the versions again and refreshes everything except the card itself, so the picture never flickers
+  const sum = () => {
+    priced = variantsFor(cardId, d, setId).map(v => ({ v, pr: priceFor(cardId, v.key, d, fx) }));
     priced.forEach(({ v, pr }) => pr && pr.src !== 'manual' && recordPrice(cardId + '|' + v.key, pr.aud));
-    const top = list => list.filter(x => x.pr).sort((a, b) => b.pr.aud - a.pr.aud)[0];
-    const main = top(priced.filter(x => qty(cardId, x.v.key))) || top(priced); // the grid shows the highest priced version, so open the chart on that one
-    const hist = main ? S.ph[cardId + '|' + main.v.key] : null;
-    const cm = d?.pricing?.cardmarket;
-    // custom collections: copies kept apart from the set. When you're filling one, it sits right under the set copies.
-    const collBlock = () => {
-      const all = collList(), adding = collUI.adding && S.colls[collUI.adding] ? collUI.adding : null;
-      const pick = adding || (collUI.last && S.colls[collUI.last] ? collUI.last : all[0]?.id || '');
-      const mine = all.flatMap(c => Object.entries(c.cards?.[cardId]?.v || {}).filter(([, q]) => q > 0).map(([v, q]) => ({ c, v, q })));
-      const vlabel = k => { const x = priced.find(p => p.v.key === k); return x ? x.v : { key: k, label: VLABEL[k] || S.names[k] || k }; };
-      const vprice = k => priced.find(p => p.v.key === k)?.pr;
-      return `<section class="colls ${adding ? 'adding' : ''}" id="colls">
-        <div class="sec"><h2>${adding ? 'Add to ' + esc(S.colls[adding].name) : 'Custom collections'}</h2>${adding ? '<button data-colldone>Done adding</button>' : all.length ? '<a href="#/colls">All</a>' : ''}</div>
-        ${mine.map(({ c, v, q }) => { const vv = vlabel(v), pr = vprice(v); return `<div class="cr">
-          <a class="crn" href="#/coll/${esc(c.id)}"><b>${esc(c.name)}</b><span class="small">${esc(vShort(vv))} ${esc(vv.label)}${pr ? ' · ' + aud(pr.aud) : ''}</span></a>
-          <div class="step"><button data-cstep="-1" class="${q === 1 ? 'last' : ''}" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One less in ${esc(c.name)}">${ui('minus')}</button><output>${q}</output><button data-cstep="1" data-c="${esc(c.id)}" data-v="${esc(v)}" aria-label="One more in ${esc(c.name)}">${ui('plus')}</button></div></div>`; }).join('')}
-        <form class="form addc" id="addc">
-          <div class="addrow">${adding ? `<input type="hidden" name="c" value="${esc(adding)}">` : all.length ? `<label class="pk">Collection<select name="c">${all.map(c => `<option value="${esc(c.id)}" ${c.id === pick ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="+">New collection…</option></select></label>` : '<input type="hidden" name="c" value="+">'}
-          ${priced.length > 1 ? `<label class="pk">Version<select name="v">${priced.map(x => `<option value="${esc(x.v.key)}">${esc(vShort(x.v))} ${esc(x.v.label)}</option>`).join('')}</select></label>` : `<input type="hidden" name="v" value="${esc(priced[0]?.v.key || 'normal')}">`}</div>
-          <label class="newc" ${all.length || adding ? 'hidden' : ''}>${all.length ? 'Name the new collection' : 'Start a collection'}<input type="text" name="name" maxlength="40" placeholder="e.g. Pink Pokémon"></label>
-          <button class="btn ${adding ? 'pri' : ''}">${adding ? 'Add a copy' : 'Add a copy to a collection'}</button>
-        </form>
-        <p class="small">Copies in a custom collection are kept apart from the set. They don't tick off this card or count toward its master set.</p>
-      </section>`;
-    };
+    if (!priced.some(x => x.v.key === pc.v)) { // start on the version the grid shows: the dearest one you own, or the dearest
+      const top = list => list.filter(x => x.pr).sort((x, y) => y.pr.aud - x.pr.aud)[0];
+      pc.v = (top(priced.filter(x => qty(cardId, x.v.key))) || top(priced) || priced[0]).v.key;
+    }
+  };
+  const tiles = () => { const t = $('#vtiles'); t.hidden = priced.length < 2; t.dataset.n = priced.length; t.innerHTML = tilesHTML(); };
+  const chart = () => drawPriceChart($('#pchart'), cardId, priced, d, fx, pc);
+  const rest = () => {
+    const box = $('#csrest'), open = [...box.querySelectorAll('details[open]')].map(x => x.id), pnl = sheet.querySelector('.sheet-panel'), st = pnl.scrollTop;
+    box.innerHTML = restHTML(); open.forEach(id => { const el = $('#' + id); if (el) el.open = true; }); pnl.scrollTop = st;
+  };
+  const paint = () => { sum(); tiles(); pc.show(); chart(); rest(); save(true); };
+  // after typing in a field: leave the fields alone (you may already be tapping the next one) and refresh the answers around them
+  const paintLight = () => {
+    sum(); tiles(); pc.show(); chart(); save(true);
+    const t = document.createElement('template'); t.innerHTML = restHTML();
+    sheetBody.querySelectorAll('#csrest .srw[id]').forEach(r => { const n = t.content.getElementById(r.id); if (n && r.querySelector('.sv')) { r.querySelector('.sv').innerHTML = n.querySelector('.sv').innerHTML; r.querySelector('b').innerHTML = n.querySelector('b').innerHTML; } });
+  };
+  pc.show = () => {
+    const x = cur(), f = finishOf(d, x.v), b = $('#bigcard'); if (!b) return;
+    b.dataset.fin = f; b.classList.toggle('wotc', WOTC.test(setId));
+    hold?.show(f, `${x.v.label}${x.pr ? ' · ' + aud(x.pr.aud) : ''}`, pc.v);
+    sheetBody.querySelectorAll('[data-see]').forEach(t => t.setAttribute('aria-pressed', t.dataset.see === pc.v));
+  };
+  pc.redraw = () => { pc.fresh = true; pc.show(); chart(); rest(); };
+  const render = () => {
+    sum();
     sheetBody.innerHTML = `<div class="cs">
+      <canvas class="cs-wash" id="cswash" width="6" height="8" aria-hidden="true"></canvas>
       <div class="cs-head"><h2 id="sheet-title">${esc(brief.name)}</h2>
       <p class="sub">${esc(d?.set?.name || set?.name || setId)} · <span class="num">${esc(brief.localId || '')}${d?.set?.cardCount?.official ? '/' + d.set.cardCount.official : ''}</span>${d?.rarity ? ' · ' + esc(d.rarity) : ''}${d?.illustrator ? ' · Illus. ' + esc(d.illustrator) : ''}</p></div>
       <div class="stage"><span class="art fin live" id="bigcard" ${brief.image ? `role="button" tabindex="0" aria-label="Hold ${esc(brief.name)} full screen"` : ''}>${bigImg(brief.image, brief.name)}<span class="noimg">No picture of this card yet</span>${brief.image ? '<i class="fx fx-r"><i></i></i><i class="fx fx-t"><i></i></i><i class="fx-g"></i>' : ''}</span></div>
-      ${priced.length > 1 ? `<div class="vsee"><div class="pc-vtabs" role="group" aria-label="Show the card as">${priced.map(x => `<button data-see="${esc(x.v.key)}" aria-label="${esc(x.v.label)}">${esc(priced.length > 3 ? vShort(x.v) : vName(x.v))}</button>`).join('')}</div></div>` : ''}
-      <p class="finnote small" id="finnote" aria-live="polite"></p>
-      <div class="vrows">
-      ${priced.map(({ v, pr }) => { const q = qty(cardId, v.key), ok = cardId + '|' + v.key; return `
-        <div class="vr ${q ? 'on' : ''}">
-          <div class="vname"><div class="vn">${esc(vShort(v))} <span class="vfull">${esc(v.label)}</span></div><div class="vs">${pr ? `${esc(pr.src)}${pr.native != null ? ` · ${pr.unit === 'USD' ? 'US$' : pr.unit === 'EUR' ? '€' : pr.unit + ' '}${pr.native.toFixed(2)}` : ''}` : 'No price data'}</div></div>
-          <div class="vp num">${pr ? aud(pr.aud) : '–'}</div>
-          ${(() => { const pd = S.paid[ok]; if (!pd || (pd.paid == null && (!pd.grade || pd.grade === 'Raw'))) return ''; const pl = pd.paid != null && pr ? pr.aud - pd.paid : null; const c = pl == null || Math.abs(pl) < 0.005 ? 'flat' : pl > 0 ? 'up' : 'down';
-            return `<div class="vpl">${pd.grade && pd.grade !== 'Raw' ? `<span class="grade">${esc(pd.grade)}</span>` : ''}${pd.paid != null ? `<span>Paid ${aud(pd.paid)}</span>` : ''}${pl != null ? `<span class="delta ${c}">${c === 'up' ? '▲' : c === 'down' ? '▼' : ''} ${aud(Math.abs(pl))}${pd.paid ? ` (${Math.abs(pl / pd.paid * 100).toFixed(0)}%)` : ''}${q > 1 ? ' each' : ''}</span>` : ''}${pd.grade && pd.grade !== 'Raw' && S.priceOverride[ok] == null ? '<span class="small">Graded: set your own price for a true value</span>' : ''}</div>`; })()}
-          <div class="step"><button data-step="-1" class="${q ? q === 1 ? 'last' : '' : 'nil'}" data-v="${esc(v.key)}" aria-label="One less ${esc(v.label)}">${ui('minus')}</button><output>${q}</output><button data-step="1" data-v="${esc(v.key)}" aria-label="One more ${esc(v.label)}">${ui('plus')}</button></div>
-          <details><summary>Paid, grade and own price</summary><div class="ovgrid">
-            <label>I paid (each)<input type="number" inputmode="decimal" step="0.01" min="0" data-paid="${esc(ok)}" value="${esc(S.paid[ok]?.paid ?? '')}" placeholder="AUD"></label>
-            <label class="pk">Grade<select data-grade="${esc(ok)}">${GRADES.map(g => `<option ${(S.paid[ok]?.grade || 'Raw') === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
-            <label>My own price<input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD"></label></div><div class="ovrow">
-            ${v.custom && (S.cardCustom[cardId] || []).some(c => c.key === v.key) ? `<button class="linkbtn" data-delv="${esc(v.key)}">Remove this version</button>` : ''}</div></details>
-        </div>`; }).join('')}
-      <details class="addv"><summary>+ Add another version</summary><form class="form" id="addv"><label>Name it<input type="text" name="label" placeholder="e.g. Master Ball reverse, Staff stamp" maxlength="40" required></label><button class="btn">Add version</button></form></details>
-      </div>
-      ${collUI.adding && S.colls[collUI.adding] ? collBlock() : ''}
-      <div class="cs-acts"><button class="wantbtn" id="wantbtn" aria-pressed="${!!S.want[cardId]}">${icon('heart', S.want[cardId] ? 'bad on' : '')}${S.want[cardId] ? 'On your want list' : 'Add to want list'}</button></div>
-      ${d?.dexId?.length ? `<div class="monlinks">${d.dexId.filter(n => location.hash !== '#/mon/' + n).map(n => `<a href="#/mon/${n}">Every ${esc(dexName(n))} card<span aria-hidden="true">›</span></a>`).join('')}</div>` : ''}
-      ${S.want[cardId] ? (() => { const w = S.want[cardId], wv = priced.find(x => x.v.key === w.v) || priced[0], hit = w.target != null && wv?.pr && wv.pr.aud <= w.target; return `<div class="wantp ${hit ? 'hit' : ''}">
-        <div class="wl"><b>${hit ? '🔔 Under your price' : 'On your want list'}</b><span class="small">${hit ? `${esc(vShort(wv.v))} is ${aud(wv.pr.aud)}, your price is ${aud(w.target)}` : 'Set a price and the app flags it when the market drops under it.'}</span></div>
-        <div class="wr"><label>Alert under<span class="pfx"><input type="number" inputmode="decimal" step="0.01" min="0" data-wt value="${esc(w.target ?? '')}" placeholder="AUD"></span></label>
-        ${priced.length > 1 ? `<label class="pk">Version<select data-wv>${priced.map(x => `<option value="${esc(x.v.key)}" ${x.v.key === w.v ? 'selected' : ''}>${esc(vShort(x.v))}</option>`).join('')}</select></label>` : ''}</div></div>`; })() : ''}
-      ${main ? `<div class="pchart" id="pchart"></div>` : ''}
-      ${collUI.adding && S.colls[collUI.adding] ? '' : collBlock()}
-      <p class="small" style="margin-top:14px">${d?.pricing?.tcgplayer?.updated ? 'Prices updated ' + esc(niceDate(d.pricing.tcgplayer.updated)) + '. ' : ''}Converted at 1 USD = ${fx.AUD.toFixed(3)} AUD.</p>
+      <div class="cs-info"><div class="vtiles" id="vtiles" role="group" aria-label="Version"></div>
+      <div class="pchart" id="pchart"></div>
+      <div id="csrest"></div></div>
     </div>`;
-    save(true);
-    pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main?.v.key || priced[0]?.v.key;
-    pc.show = () => {
-      const x = priced.find(y => y.v.key === pc.v) || priced[0], f = finishOf(d, x?.v), b = $('#bigcard'); if (!b) return;
-      b.dataset.fin = f; b.classList.toggle('wotc', WOTC.test(setId));
-      $('#finnote').textContent = `${x.v.label}${brief.image ? ' · ' + FINISH_NOTE[f] : ''}`;
-      hold?.show(f, `${x.v.label}${x.pr ? ' · ' + aud(x.pr.aud) : ''}`, pc.v);
-      sheetBody.querySelectorAll('[data-see]').forEach(t => t.setAttribute('aria-pressed', t.dataset.see === pc.v));
-    };
-    if (hold) $('#bigcard').style.visibility = 'hidden';
-    pc.show();
-    if (main) { pc.v = pc.v && priced.some(x => x.v.key === pc.v) ? pc.v : main.v.key; drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); }
-    const big = $('#bigcard'), stage = big.parentElement;
+    paint();
+    const big = $('#bigcard'), stage = big.parentElement, pic = big.querySelector('img');
+    // the glow behind the card is the card: shrunk to a few pixels, then stretched. No blur filter, so it costs nothing to scroll
+    const glow = () => { const c = $('#cswash'); if (!c || !pic.naturalWidth) return; try { c.getContext('2d').drawImage(pic, 0, 0, 6, 8); c.classList.add('in'); } catch {} };
+    if (pic) { if (pic.complete) glow(); else pic.addEventListener('load', glow, { once: true }); }
     sharpen(big);
-    pc.redraw = () => { pc.show(); if ($('#pchart')) drawPriceChart($('#pchart'), cardId, priced, d, fx, pc); };
     const tilt = pc.tilt = (x, y) => { big.style.setProperty('--ry', (x - .5) * 22 + 'deg'); big.style.setProperty('--rx', (.5 - y) * 18 + 'deg'); big.style.setProperty('--fx', x * 100 + '%'); big.style.setProperty('--fy', y * 100 + '%'); big.classList.remove('live'); hold?.tilt(x, y); };
     stage.onpointermove = e => { const r = big.getBoundingClientRect(); tilt(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))); };
-    const lift = () => { if (brief.image) openHold(big, pc, { name: brief.name, tabs: sheetBody.querySelector('.vsee')?.outerHTML || '' }); };
+    const lift = () => { if (brief.image) openHold(big, pc, { name: brief.name, tabs: priced.length > 1 ? `<div class="vsee"><div class="pc-vtabs" role="group" aria-label="Show the card as">${priced.map(x => `<button data-see="${esc(x.v.key)}" aria-label="${esc(x.v.label)}">${esc(priced.length > 3 ? vShort(x.v) : vName(x.v))}</button>`).join('')}</div></div>` : '' }); };
     let px = 0, py = 0; stage.onpointerdown = e => { px = e.clientX; py = e.clientY; };
     big.onclick = e => { if (Math.hypot(e.clientX - px, e.clientY - py) < 10) lift(); };
     big.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); lift(); } };
@@ -1917,13 +1928,13 @@ async function openCard(cardId, set, details, fx, redraw) {
     if (!byV || !Object.keys(byV).length) return;
     // kept in memory only: the market series is shared data, so it doesn't bloat the saved collection
     for (const [v, list] of Object.entries(byV)) MKT[cardId + '|' + v] = list;
-    if (!sheet.hidden && openCard.current === openedFor) render();
+    if (!sheet.hidden && openCard.current === openedFor) { sum(); tiles(); chart(); }
   });
   cloud.priceHistory(cardId).then(rows => {
     if (!rows?.length) return;
     const byV = {}; for (const r of rows) (byV[r.variant] ||= []).push(r);
     for (const [v, list] of Object.entries(byV)) CPH[cardId + '|' + v] = list;
-    if (!sheet.hidden && openCard.current === openedFor) render();
+    if (!sheet.hidden && openCard.current === openedFor) { sum(); tiles(); chart(); }
   });
   // tilt the phone and the card tilts with it (Android; iPhone only allows this after a permission prompt, so there it's touch only)
   if (window.DeviceOrientationEvent && !DeviceOrientationEvent.requestPermission && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -1939,47 +1950,53 @@ async function openCard(cardId, set, details, fx, redraw) {
     addEventListener('deviceorientation', lean);
   }
   sheetBody.onclick = e => {
-    const see = e.target.closest('[data-see]'); if (see) { pc.v = see.dataset.see; pc.redraw?.(); return; }
+    const see = e.target.closest('[data-see]'); if (see) { if (see.dataset.see !== pc.v) { pc.v = see.dataset.see; pc.redraw(); } return; }
     const b = e.target.closest('[data-step]');
-    if (b) { setQty(cardId, b.dataset.v, qty(cardId, b.dataset.v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8); const st = sheet.querySelector('.sheet-panel').scrollTop, first = +b.dataset.step > 0 && qty(cardId, b.dataset.v) === 1; if (first) pc.v = b.dataset.v; render(); sheet.querySelector('.sheet-panel').scrollTop = st; if (first) { $('.stage').classList.add('claim'); sheetBody.querySelector(`[data-step='1'][data-v="${CSS.escape(b.dataset.v)}"]`)?.closest('.vr')?.classList.add('claimed'); } }
-    if (e.target.closest('#wantbtn')) {
-      if (S.want[cardId]) { delete S.want[cardId]; toast('Removed from your want list'); }
-      else { const vs = variantsFor(cardId, d, setId), miss = vs.find(v => !qty(cardId, v.key)) || vs[0]; S.want[cardId] = { v: (pc.v && vs.some(v => v.key === pc.v)) ? pc.v : miss?.key || 'normal', target: null, at: today(), name: brief.name, image: brief.image || d?.image || '' }; toast('Added to your want list'); }
-      save(); keepScroll(); return;
+    if (b) {
+      const v = b.dataset.v, up = +b.dataset.step > 0; setQty(cardId, v, qty(cardId, v) + +b.dataset.step); if (navigator.vibrate) navigator.vibrate(8);
+      paint();
+      $('#pchart').querySelector(up ? '[data-step="1"]' : '[data-step]')?.focus({ preventScroll: true });
+      if (up && qty(cardId, v) === 1) { const s = $('.stage'); s.classList.remove('claim'); void s.offsetWidth; s.classList.add('claim'); $('#pchart').classList.add('claimed'); setTimeout(() => { s.classList.remove('claim'); $('#pchart')?.classList.remove('claimed'); }, 1300); }
+      return;
     }
+    if (e.target.closest('#wantbtn')) {
+      const off = !!S.want[cardId];
+      if (off) { const was = S.want[cardId]; delete S.want[cardId]; toast('Removed from your want list', () => { S.want[cardId] = was; save(); if (!sheet.hidden && openCard.current === cardId) paint(); }); }
+      else { S.want[cardId] = { v: pc.v, target: null, at: today(), name: brief.name, image: brief.image || d?.image || '' }; toast('Added to your want list'); }
+      save(); paint(); $('#wantrow')?.classList.add('beat'); return;
+    }
+    const wv = e.target.closest('[data-wv]'); if (wv) { S.want[cardId].v = wv.dataset.wv; save(); paint(); return; }
     const cs = e.target.closest('[data-cstep]');
-    if (cs) { const { c, v } = cs.dataset, n = collQty(c, cardId, v) + +cs.dataset.cstep; setCollQty(c, cardId, v, n, cmeta()); if (navigator.vibrate) navigator.vibrate(8); if (n <= 0) toast(`Removed from ${S.colls[c]?.name || 'the collection'}`, () => { setCollQty(c, cardId, v, 1, cmeta()); if (!sheet.hidden && openCard.current === cardId) keepScroll(); }); keepScroll(); return; }
+    if (cs) { const { c, v } = cs.dataset, n = collQty(c, cardId, v) + +cs.dataset.cstep; setCollQty(c, cardId, v, n, cmeta()); if (navigator.vibrate) navigator.vibrate(8); if (n <= 0) toast(`Removed from ${S.colls[c]?.name || 'the collection'}`, () => { setCollQty(c, cardId, v, 1, cmeta()); if (!sheet.hidden && openCard.current === cardId) paint(); }); paint(); return; }
     if (e.target.closest('[data-colldone]')) { const id = collUI.adding; collUI.adding = null; drawAddBar(); onSheetClose = null; closeSheetThen(() => { if (id && S.colls[id]) location.hash = '#/coll/' + id; else route(); }); return; }
     const del = e.target.closest('[data-delv]');
-    if (del) { S.cardCustom[cardId] = (S.cardCustom[cardId] || []).filter(c => c.key !== del.dataset.delv); setQty(cardId, del.dataset.delv, 0); save(); render(); }
+    if (del) { S.cardCustom[cardId] = (S.cardCustom[cardId] || []).filter(c => c.key !== del.dataset.delv); setQty(cardId, del.dataset.delv, 0); save(); paint(); }
   };
-  const keepScroll = () => { const pnl = sheet.querySelector('.sheet-panel'), st = pnl.scrollTop, open = [...sheetBody.querySelectorAll('details')].map(x => x.open); render(); [...sheetBody.querySelectorAll('details')].forEach((x, i) => x.open = !!open[i]); pnl.scrollTop = st; };
   const num = v => { v = String(v).trim(); return v === '' || isNaN(+v) ? null : +(+v).toFixed(2); };
   const cmeta = () => ({ name: brief.name || d?.name, img: brief.image || d?.image || '', set: d?.set?.name || set?.name || '', no: brief.localId || d?.localId || '' });
   sheetBody.onchange = e => {
     const t = e.target, k = t.dataset.ov;
     if (t.name === 'c' && t.closest('#addc')) { const nc = t.closest('#addc').querySelector('.newc'); nc.hidden = t.value !== '+'; if (!nc.hidden) nc.querySelector('input').focus(); return; }
-    if (k) { const val = num(t.value); if (val == null) delete S.priceOverride[k]; else S.priceOverride[k] = val; save(); keepScroll(); }
-    if (t.dataset.paid) { const pd = S.paid[t.dataset.paid] ||= {}; pd.paid = num(t.value); if (pd.paid == null && (!pd.grade || pd.grade === 'Raw')) delete S.paid[t.dataset.paid]; save(); keepScroll(); }
-    if (t.dataset.grade) { const pd = S.paid[t.dataset.grade] ||= {}; pd.grade = t.value; if (pd.paid == null && pd.grade === 'Raw') delete S.paid[t.dataset.grade]; save(); keepScroll(); }
-    if (t.hasAttribute('data-wt') && S.want[cardId]) { S.want[cardId].target = num(t.value); save(); keepScroll(); }
-    if (t.hasAttribute('data-wv') && S.want[cardId]) { S.want[cardId].v = t.value; save(); keepScroll(); }
+    if (k) { const val = num(t.value); if (val == null) delete S.priceOverride[k]; else S.priceOverride[k] = val; save(); paintLight(); }
+    if (t.dataset.paid) { const pd = S.paid[t.dataset.paid] ||= {}; pd.paid = num(t.value); if (pd.paid == null && (!pd.grade || pd.grade === 'Raw')) delete S.paid[t.dataset.paid]; save(); paintLight(); }
+    if (t.dataset.grade) { const pd = S.paid[t.dataset.grade] ||= {}; pd.grade = t.value; if (pd.paid == null && pd.grade === 'Raw') delete S.paid[t.dataset.grade]; save(); paintLight(); }
+    if (t.hasAttribute('data-wt') && S.want[cardId]) { S.want[cardId].target = num(t.value); save(); paintLight(); }
   };
   sheetBody.onsubmit = e => {
     e.preventDefault();
     if (e.target.id === 'addc') {
-      const fd = new FormData(e.target); let cid = fd.get('c'); const v = fd.get('v') || 'normal';
+      const fd = new FormData(e.target); let cid = fd.get('c'); const v = pc.v;
       if (cid === '+') { const name = String(fd.get('name') || '').trim(); if (!name) { e.target.querySelector('.newc').hidden = false; e.target.querySelector('[name=name]').focus(); toast('Give the collection a name'); return; } cid = makeColl(name); }
       if (!S.colls[cid]) return;
       collUI.last = cid; setCollQty(cid, cardId, v, collQty(cid, cardId, v) + 1, cmeta());
       if (navigator.vibrate) navigator.vibrate(8);
-      toast(`Added to ${S.colls[cid].name}`, () => { setCollQty(cid, cardId, v, collQty(cid, cardId, v) - 1); if (!sheet.hidden && openCard.current === cardId) keepScroll(); });
-      keepScroll(); return;
+      toast(`Added to ${S.colls[cid].name}`, () => { setCollQty(cid, cardId, v, collQty(cid, cardId, v) - 1); if (!sheet.hidden && openCard.current === cardId) paint(); });
+      paint(); return;
     }
     const label = new FormData(e.target).get('label').trim(); if (!label) return;
     const key = 'c:' + slug(label); S.names[key] = label;
     (S.cardCustom[cardId] ||= []).some(c => c.key === key) || S.cardCustom[cardId].push({ key, label });
-    save(); render();
+    pc.v = key; save(); paint(); const r = $('#addvrow'); if (r) r.open = false; toast(`${label} added`);
   };
 }
 
