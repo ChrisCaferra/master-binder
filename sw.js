@@ -1,9 +1,9 @@
 // Master Binder service worker: the app opens straight from its cache, even on a weak signal, and checks for a newer
 // version in the background. Card images are cached as you browse.
-const SHELL = 'mb-shell-v34', IMG = 'mb-img-v1', FONT = 'mb-font-v1', SCAN = 'mb-scan-v1';
-const FILES = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'app.js', 'manifest.webmanifest', 'pokedex.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
+const SHELL = 'mb-shell-v36', IMG = 'mb-img-v1', FONT = 'mb-font-v1', SCAN = 'mb-scan-v1';
+const FILES = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'icons.js', 'app.js', 'manifest.webmanifest', 'pokedex.json', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-192.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 // the files that make up a version of the app: these are swapped together, never one at a time
-const CORE = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'app.js', 'manifest.webmanifest', 'pokedex.json'];
+const CORE = ['./', 'index.html', 'style.css', 'config.js', 'card-images.js', 'icons.js', 'app.js', 'manifest.webmanifest', 'pokedex.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => ![SHELL, IMG, FONT, SCAN].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 async function trim(name, max) { const c = await caches.open(name); const ks = await c.keys(); for (let i = 0; i < ks.length - max; i++) await c.delete(ks[i]); }
