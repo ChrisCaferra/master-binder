@@ -28,7 +28,7 @@ Shape: soft-squared everywhere (labels and pockets), circles only for dots. Phon
   --focus:var(--star);
   /* selected option (filters, chips, toggles): a raised navy pocket with bright text, as in the bottom menu */
   --sel-bg:#333a5c;--sel-line:rgba(196,206,255,.24);--sel-ink:var(--ink);--sel-glow:0 2px 8px rgba(3,4,12,.4);
-  --up:#62e0a7;--down:#ff9181;--chart:#8fe9ff;
+  --up:#62e0a7;--no:#ff8a7a;--on-no:#2a0905;--down:#ff9181;--chart:#8fe9ff;
   --foil:linear-gradient(105deg,#ff8fd2 0%,#c7a4ff 27%,#88ebff 52%,#adf6c8 74%,#ffe07a 100%);
   --foil-soft:linear-gradient(105deg,rgba(255,143,210,.16),rgba(136,235,255,.12) 52%,rgba(255,224,122,.14));
   /* type */
@@ -93,12 +93,23 @@ main{max-width:1180px;margin:0 auto;padding:calc(16px + var(--sat)) var(--g) 24p
 .iconbtn{position:relative;flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:0;background:var(--s2);color:var(--ink);padding:0;transition:background-color var(--t-fast),color var(--t-fast),transform var(--t-fast)}
 .iconbtn:hover{background-color:var(--s3);color:var(--ink)}
 .iconbtn:active:not(:disabled){transform:scale(.94)}
-.pin{flex:none;width:24px;height:24px;fill:var(--ink)}.pin .en{fill:var(--en)}
+/* icons are a thin line in one quiet colour. Colour and a solid shape are kept for meaning:
+   yellow is on (or where you are), green is added or safe, coral closes, removes or has failed */
+.icn{flex:none;width:24px;height:24px;fill:currentColor}
+.icn .f{opacity:0}.icn .l,.icn .f{transition:opacity .2s}
+.icn.on .f,[aria-checked=true]>.icn .f,[aria-pressed=true]>.icn .f,.tabbar a.on .icn .f{opacity:1}
+.icn.on .l,[aria-checked=true]>.icn .l,[aria-pressed=true]>.icn .l,.tabbar a.on .icn .l{opacity:0}
+.icn.on,[aria-checked=true]>.icn,.tabbar a.on .icn{color:var(--star)}
+.icn.good{color:var(--up)}.icn.bad{color:var(--no)}
 .ui{flex:none;width:18px;height:18px;fill:currentColor}
-.iconbtn svg{width:20px;height:20px}.iconbtn .pin{width:24px;height:24px}
+.iconbtn svg{width:20px;height:20px}.iconbtn .icn{width:24px;height:24px}
 .iconbtn select{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;font-size:16px}
 .iconbtn:has(select:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
-.iconbtn[aria-expanded=true]{background:var(--sel-bg)}
+.iconbtn[aria-expanded=true]{background:var(--sel-bg);color:var(--star)}
+/* close: coral, and it fills in as you press it */
+.sheet-x,.iconbtn:is(.hold-x,[data-x]){color:var(--no)}
+:is(.sheet-x,.iconbtn:is(.hold-x,[data-x])):active{background-color:var(--no);color:var(--on-no)}
+@media(hover:hover){:is(.sheet-x,.iconbtn:is(.hold-x,[data-x])):hover{background-color:var(--no);color:var(--on-no)}}
 
 /* ---------- inputs ---------- */
 .field,.find{width:100%;min-height:48px;padding:12px 16px 12px 44px;border-radius:var(--r-btn);border:1px solid var(--line2);background:var(--s1) no-repeat 16px 50%/18px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a6aac2' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='M16 16l5 5'/%3E%3C/svg%3E");font-size:16px;color:var(--ink)}
@@ -201,8 +212,6 @@ ul.rules{padding-left:18px;margin:6px 0 10px}
 .tabbar :is(a,button){all:unset;box-sizing:border-box;cursor:pointer;position:relative;z-index:1;display:grid;justify-items:center;align-content:center;gap:4px;height:54px;border-radius:18px;color:var(--mute);font:600 11px/1 var(--text);letter-spacing:.01em;transition:color .2s}
 .tabbar :is(a,button):focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .tabbar svg{width:27px;height:27px;fill:currentColor;transition:transform .3s var(--drop)}
-.tabbar .pin{--en:url(#en-gold)}.tabbar .pin .en{fill-opacity:0;transition:fill-opacity .3s}
-.tabbar a.on .pin .en{fill-opacity:1} /* the pin you're on fills with colour */
 .tabbar a.on{color:var(--ink)}
 .tabbar a.on svg{transform:translateY(-1px) scale(1.06)}
 .tabbar a:active svg{transform:scale(.88)}
@@ -518,7 +527,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 #alerts:not(:empty){margin-top:12px}
 .alertbar{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 12px;align-items:center;width:100%;padding:12px 16px;border-radius:var(--r);background:var(--star-soft);border:1px solid var(--star-line);font-size:14px;transition:background-color var(--t-fast)}
 .alertbar:hover{background:rgba(255,213,74,.18)}
-.alertbar .pin{grid-row:1/3;width:34px;height:34px}
+.alertbar .icn{grid-row:1/3;width:28px;height:28px;justify-self:center}
 .alertbar span{font-size:12.5px;color:var(--mute)}
 .alertbar:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .movers{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
@@ -557,8 +566,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 @media(min-width:760px){.sheet-panel{animation:rise .3s var(--ease)}.sheet.closing .sheet-panel{animation-name:sink!important}}
 @keyframes sink{to{transform:translateY(24px) scale(.98);opacity:0}}
 .grabber{width:40px;height:5px;border-radius:5px;background:var(--s4);margin:0 auto 9px}
-.sheet-x{position:sticky;top:8px;display:grid;place-items:center;width:40px;height:40px;margin:0 -6px -40px auto;padding:0;border-radius:50%;border:0;background:var(--s3);box-shadow:0 2px 10px rgba(3,4,12,.35);font-size:22px;line-height:1;z-index:3;color:var(--ink);transition:background-color var(--t-fast),transform var(--t-fast)}
-.sheet-x:hover{background:var(--s4)}
+.sheet-x{position:sticky;top:8px;display:grid;place-items:center;width:40px;height:40px;margin:0 -6px -40px auto;padding:0;border-radius:50%;border:0;background:var(--s3);box-shadow:0 2px 10px rgba(3,4,12,.35);font-size:22px;line-height:1;z-index:3;transition:background-color var(--t-fast),color var(--t-fast),transform var(--t-fast)}
 .sheet-x:active{transform:scale(.94)}
 .sheet.closing{z-index:49;pointer-events:none}
 .sheet.opening select,.sheet.closing select{display:none}
@@ -627,6 +635,9 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 .step button{display:grid;place-items:center;width:44px;height:44px;padding:0;border-radius:50%;border:0;background:rgba(196,206,255,.1);font-size:18px;font-weight:600;color:var(--ink);transition:background-color var(--t-fast),transform var(--t-fast)}
 .step button:hover{background:var(--s3)}
 .step button:active{transform:scale(.92)}
+/* one more is green. One less stays quiet until it would take away your last copy */
+.step :is([data-step='1'],[data-cstep='1']){color:var(--up)}
+.step .last{color:var(--no)}.step .nil{opacity:.35}
 .step output{min-width:22px;text-align:center;font:600 14px var(--mono)}
 .vr details{font-size:12.5px;color:var(--mute)}
 .vr summary:hover,.addv summary:hover{color:var(--ink)}
@@ -1009,7 +1020,9 @@ body:has(.scan) .toast{bottom:auto;top:calc(72px + var(--sat))}
 .scloud #cloudmsg{margin:10px 0 0}.scloud #cloudmsg:empty{display:none}
 .scloud .row .btn{background:rgba(13,15,26,.5)}
 .scloud .sstate{display:inline-flex;align-items:center;gap:8px;margin:0;padding:5px 13px 5px 9px;border-radius:999px;background:rgba(7,8,15,.5);color:var(--ink);font-size:13px;font-weight:600}
-.sstate .pin{width:22px;height:22px}
+.sstate .icn{width:21px;height:21px}
+.icn.busy{animation:breathe 1.2s ease-in-out infinite alternate}
+@keyframes breathe{from{opacity:.45}}
 .sgh{margin:28px 4px 9px;font:700 15px/1.2 var(--display);color:var(--mute)}
 .sgroup{overflow:hidden;border-radius:var(--r-lg);background:var(--s1);box-shadow:var(--rim),inset 0 0 0 1px var(--line)}
 .srw[hidden]{display:none}
@@ -1025,13 +1038,15 @@ body:has(.scan) .toast{bottom:auto;top:calc(72px + var(--sat))}
 :is(.srw>summary,.srl):focus-visible{outline:2px solid var(--focus);outline-offset:-3px;border-radius:var(--r)}
 .srw b{font-weight:600;font-size:15.5px}
 .srw .shlist b{font-size:14px}
-.si{width:32px;height:32px;justify-self:center;transition:transform .3s var(--drop)}
-.srw[open]>summary .si{transform:scale(1.12) rotate(-6deg)}
+:is(.srw>summary,.srl)>.icn{justify-self:center}
+:is(.srw>summary,.srl)>.icn:not(.on,.bad){color:var(--ink2)}
+.srw[open]>summary>.icn:not(.on,.bad){color:var(--ink)}
+.srl[aria-checked=true]>.icn:not(.on,.bad){color:var(--star)}
 .sv{color:var(--mute);font-size:13.5px;text-align:right;white-space:nowrap}
 .sb{padding:2px 16px 18px 61px}
 .sb p{margin:0 0 14px;color:var(--ink2);font-size:14.5px}.sb p:last-child{margin-bottom:0}
 .sb .note{margin-top:14px}
-#wiperow>summary b{color:var(--danger,#ff8a7a)}
+#wiperow>summary b{color:var(--no)}
 .srl input.sv,.srl select.sv{all:unset;box-sizing:border-box;width:128px;padding:9px 0;color:var(--ink);font:600 14px var(--text);text-align:right}
 .srl select.sv{width:auto;cursor:pointer;padding-right:18px;background:linear-gradient(45deg,transparent 50%,var(--dim) 50%) right 5px center/5px 5px no-repeat,linear-gradient(-45deg,transparent 50%,var(--dim) 50%) right 0 center/5px 5px no-repeat}
 .srl:focus-within:has(input,select){box-shadow:inset 0 0 0 2px var(--focus);border-radius:var(--r)}
@@ -1044,5 +1059,5 @@ body:has(.scan) .toast{bottom:auto;top:calc(72px + var(--sat))}
 .sfoot{margin:34px 0 8px;text-align:center;line-height:1.6;color:var(--dim)}.sfoot img{display:block;margin:0 auto 8px}
 #impres:not(:empty){margin-top:16px}
 @media(min-width:1000px){#cloudbox{max-width:560px}.srw .sb{max-width:680px}}
-.wantbtn .pin{width:21px;height:21px;margin-left:-3px}.pin[style*=none] .en{fill:transparent}
-.followbtn .ui{width:15px;height:15px}
+.wantbtn .icn{width:21px;height:21px;margin-left:-3px}
+.followbtn .ui{width:15px;height:15px}.followbtn[aria-pressed=true] .ui{color:var(--up)}
