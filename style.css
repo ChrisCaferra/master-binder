@@ -554,6 +554,9 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-panel::-webkit-scrollbar,
 
 /* ---------- sheet ---------- */
 .sheet{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
+/* the panel, the dimmer and the card's glow keep their own layers for as long as the sheet is open. Without this the browser
+   drops those layers the moment the slide ends and paints them again, and on a phone the background blinks out for a frame */
+.sheet-panel{will-change:transform,opacity}.sheet-back,.cs-wash{will-change:opacity}
 .sheet-back{position:absolute;inset:0;background:rgba(4,5,12,.66);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);animation:fadein .28s ease-out}
 .sheet-panel{position:relative;width:min(620px,100%);max-height:94vh;max-height:94dvh;overflow:auto;background:var(--s1) var(--gloss);border:1px solid var(--line2);border-bottom:0;box-shadow:var(--sh3),var(--rim);
   border-radius:var(--r-lg) var(--r-lg) 0 0;padding:10px 20px calc(28px + var(--sab));animation:up .42s cubic-bezier(.32,.72,0,1);overscroll-behavior:contain}
