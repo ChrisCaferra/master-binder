@@ -2,7 +2,7 @@
    Card data and prices: TCGdex (api.tcgdex.net). FX: Frankfurter (api.frankfurter.dev).
    Collection lives in localStorage; API responses cached in IndexedDB. */
 {
-const BUILD = 'v40'; // keep in step with the cache name in sw.js
+const BUILD = 'v41'; // keep in step with the cache name in sw.js
 const API = 'https://api.tcgdex.net/v2/en';
 const FX_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=AUD,EUR';
 const FX_FALLBACK = { AUD: 1.52, EUR: 0.92 }; // used only if FX fetch fails and nothing cached
@@ -707,7 +707,7 @@ async function viewSetBinder(id, tok) {
       <a class="iconbtn" href="#/set/${encodeURIComponent(id)}" aria-label="Show as a checklist" title="Checklist">${ui('list-checks')}</a>
       <button class="iconbtn" id="bv-opts" aria-label="Binder layout" title="Layout">${ui('grid-four')}</button>
     </div>
-    <div class="book" id="book"><div class="bk-board" id="bk-board"></div><div class="bk-stage" id="bk-stage"></div><div class="bk-rings" aria-hidden="true"><i></i><i></i><i></i></div></div>
+    <div class="book" id="book"><div class="bk-board" id="bk-board"></div><div class="bk-stage" id="bk-stage"></div></div>
     <div class="bk-index" id="bk-index"><button class="iconbtn" id="bv-prev" aria-label="Previous page">${ui('caret-left')}</button><div class="bk-scrub"><div class="bk-ticks" id="bk-ticks" aria-hidden="true"></div><input type="range" id="bk-range" min="0" max="0" step="1" value="0" aria-label="Page"></div><button class="iconbtn" id="bv-next" aria-label="Next page">${ui('caret-right')}</button></div>
     <p class="bk-pg num" id="bv-pg" aria-live="polite"></p>`;
   const book = $('#book'), stage = $('#bk-stage'), range = $('#bk-range');

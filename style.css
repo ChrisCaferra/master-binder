@@ -747,10 +747,10 @@ main:has(.homewash){isolation:isolate}
 .bv-ctl{display:grid;gap:16px;margin:14px 0 6px}
 .bv-ctl .small{margin:0 0 6px}
 /* sized so the whole page, the page strip and the menu fit on one screen */
-.book{--pw:min(100cqw - 22px,(100svh - 318px - var(--sab)) * var(--cols) / var(--rows) * .716 + 26px);position:relative;width:calc(var(--pw) + 22px);margin:0 auto;padding:9px 9px 9px 13px;perspective:1700px;perspective-origin:50% 40%;user-select:none;-webkit-user-select:none}
+.book{--pw:min(100cqw - 22px,(100svh - 318px - var(--sab)) * var(--cols) / var(--rows) * .716 + 20px);position:relative;width:calc(var(--pw) + 22px);margin:0 auto;padding:9px 9px 9px 13px;perspective:1700px;perspective-origin:50% 40%;user-select:none;-webkit-user-select:none}
 main:has(.book){container-type:inline-size}
-.book.two{--pw:min((100cqw - 26px) / 2,(100svh - 250px) * var(--cols) / var(--rows) * .716 + 26px);width:calc(var(--pw) * 2 + 26px);padding:11px 13px}
-@media(min-width:1000px){.book.two{--pw:min((100cqw - 26px) / 2,(100svh - 215px) * var(--cols) / var(--rows) * .716 + 26px)}}
+.book.two{--pw:min((100cqw - 26px) / 2,(100svh - 250px) * var(--cols) / var(--rows) * .716 + 20px);width:calc(var(--pw) * 2 + 26px);padding:11px 13px}
+@media(min-width:1000px){.book.two{--pw:min((100cqw - 26px) / 2,(100svh - 215px) * var(--cols) / var(--rows) * .716 + 20px)}}
 .bk-board{position:absolute;inset:0;overflow:hidden;border-radius:8px 16px 16px 8px;background:var(--s3);box-shadow:var(--sh2),inset 0 1px 0 rgba(255,255,255,.2)}
 .book.two .bk-board{border-radius:16px}
 .bk-board::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(0,0,0,.45),transparent 20px),repeating-linear-gradient(45deg,rgba(255,255,255,.022) 0 1px,transparent 1px 3px)}
@@ -773,13 +773,9 @@ main:has(.book){container-type:inline-size}
 .bk-leaf .bk-face::after{content:"";position:absolute;inset:0;z-index:5;border-radius:inherit;background:#04050c;opacity:var(--shade,0);pointer-events:none}
 .bk-leaf .bv-page::after{content:"";position:absolute;inset:0;z-index:4;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.22) 48%,rgba(190,225,255,.1) 56%,transparent 70%);transform:translateX(var(--sweep,-100%));pointer-events:none}
 .book.turning .bk-stage>.bv-page::after{content:"";position:absolute;inset:0;z-index:4;background:linear-gradient(90deg,rgba(2,3,10,.9),rgba(2,3,10,.25) 70%);opacity:var(--cast,0);pointer-events:none}
-.bv-page{position:relative;overflow:hidden;padding:10px 10px 12px 18px;border-radius:4px 10px 10px 4px;background:linear-gradient(90deg,rgba(255,255,255,.07),transparent 16px),#1a1e31;box-shadow:inset 0 0 0 1px rgba(214,222,255,.1)}
-.book.two .bk-stage>.bv-page:first-child,.bk-back>.bv-page{padding:10px 18px 12px 10px;border-radius:10px 4px 4px 10px;background:linear-gradient(270deg,rgba(255,255,255,.07),transparent 16px),#1a1e31}
+.bv-page{position:relative;overflow:hidden;padding:10px 10px 12px 12px;border-radius:4px 10px 10px 4px;background:linear-gradient(90deg,rgba(255,255,255,.07),transparent 16px),#1a1e31;box-shadow:inset 0 0 0 1px rgba(214,222,255,.1)}
+.book.two .bk-stage>.bv-page:first-child,.bk-back>.bv-page{padding:10px 12px 12px 10px;border-radius:10px 4px 4px 10px;background:linear-gradient(270deg,rgba(255,255,255,.07),transparent 16px),#1a1e31}
 .bk-face>.bv-page{background-color:#1a1e31}
-.bk-rings{position:absolute;z-index:6;left:5px;top:9%;bottom:9%;width:20px;display:flex;flex-direction:column;justify-content:space-between;pointer-events:none}
-.book.two .bk-rings{left:calc(50% - 15px);width:30px}
-.bk-rings i{height:9px;border-radius:9px;background:linear-gradient(180deg,#f4f6ff,#8e96b4 45%,#4d5470 75%,#aab1cc);box-shadow:0 2px 4px rgba(0,0,0,.6)}
-.book:has(.shut) .bk-rings{opacity:0}
 .bv-ph{display:flex;justify-content:space-between;height:14px;font:500 10.5px/14px var(--mono);color:var(--mute);margin:0 2px 7px}
 .bv-ph .full{color:transparent;background:var(--foil);-webkit-background-clip:text;background-clip:text;font-weight:700}
 .bv-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:6px}
