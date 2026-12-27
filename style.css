@@ -1073,3 +1073,50 @@ body:has(.scan) .toast{bottom:auto;top:calc(72px + var(--sat))}
   .cs-info{padding-top:2px}.cs-info>.vtiles{margin-top:20px}.cs-wash{width:640px;-webkit-mask-image:radial-gradient(330px 330px at 190px 300px,#000 10%,transparent);mask-image:radial-gradient(330px 330px at 190px 300px,#000 10%,transparent)}
   #csrest .srw>summary b{max-width:none}
 }
+
+/* ---------- centring check ---------- */
+.cen-open{margin:18px 0 4px}
+.cen{position:fixed;inset:0;z-index:70;display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr);background:var(--bg);animation:fadein .2s ease-out}
+.cen.out{opacity:0;transition:opacity .2s;pointer-events:none}
+.cen-top{display:grid;grid-template-columns:48px minmax(0,220px) 48px;justify-content:space-between;align-items:center;padding:calc(12px + var(--sat)) var(--g) 10px}
+.cen-stage{position:relative;display:grid;place-items:center;padding:14px 26px;container-type:size;overflow:hidden}
+/* as big as fits both ways, keeping the picture's shape */
+.cen-pic{position:relative;width:min(100cqw,100cqh*var(--w)/var(--h));aspect-ratio:var(--w)/var(--h);touch-action:none;user-select:none;-webkit-user-select:none}
+.cen-pic canvas{display:block;width:100%;height:100%}
+.cen-line{all:unset;position:absolute;cursor:ew-resize;touch-action:none;--c:var(--star)}
+.cen-line.t,.cen-line.b{cursor:ns-resize}
+.cen-line.unsure{--c:var(--no)}
+.cen-line.l,.cen-line.r{top:9%;bottom:9%;width:44px}.cen-line.t,.cen-line.b{left:12%;right:12%;height:44px}
+.cen-line.l{transform:translateX(-50%)}.cen-line.r{transform:translateX(50%)}.cen-line.t{transform:translateY(-50%)}.cen-line.b{transform:translateY(50%)}
+.cen-line::before,.cen-line::after{content:"";position:absolute;background:var(--c)}
+.cen-line:is(.l,.r)::before{left:50%;top:-11%;bottom:-11%;width:1.5px;margin-left:-.75px;box-shadow:0 0 0 .5px rgba(7,8,15,.7)}
+.cen-line:is(.t,.b)::before{top:50%;left:-15.8%;right:-15.8%;height:1.5px;margin-top:-.75px;box-shadow:0 0 0 .5px rgba(7,8,15,.7)}
+/* the grips sit outside the card, so they never cover what you're lining up */
+.cen-line::after{width:14px;height:30px;border-radius:7px;top:calc(50% - 15px);box-shadow:0 2px 8px rgba(0,0,0,.5)}
+.cen-line:is(.t,.b)::after{width:30px;height:14px;left:calc(50% - 15px);top:auto}
+.cen-line.l::after{left:0}.cen-line.r::after{right:0}.cen-line.t::after{top:0}.cen-line.b::after{bottom:0}
+.cen-line:focus-visible::after,.cen-dot:focus-visible::after{outline:2px solid var(--ink);outline-offset:2px}
+.cen-pic svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.cen-pic polygon{fill:none;stroke:var(--star);stroke-width:1.5}
+.cen-dot{all:unset;position:absolute;width:48px;height:48px;margin:-24px 0 0 -24px;cursor:grab;touch-action:none}
+.cen-dot::after{content:"";position:absolute;inset:14px;border-radius:50%;border:3px solid var(--star);background:rgba(7,8,15,.35)}
+.cen-loupe{position:fixed;z-index:2;width:132px;height:132px;border-radius:50%;border:2px solid var(--line3);box-shadow:var(--sh2);pointer-events:none}
+.cen-ghost{display:grid;place-items:center;width:min(100cqw,100cqh*63/88,300px);aspect-ratio:63/88;border:2px dashed var(--stitch);border-radius:14px}
+.cen-ghost i{width:90%;height:93%;border:1.5px solid var(--line2);border-radius:4px}
+.cen-ghost.busy{animation:cenbusy .9s ease-in-out infinite alternate}@keyframes cenbusy{to{opacity:.4}}
+.cen-panel{max-height:56svh;overflow-y:auto;overscroll-behavior:contain;padding:18px var(--g) calc(18px + var(--sab));background:var(--s1);border-top:1px solid var(--line2);border-radius:24px 24px 0 0}
+.cen-panel h2{font:800 22px/1.15 var(--display);letter-spacing:-.015em;margin-bottom:6px}
+.cen-panel p{margin:0 0 8px}.cen-panel ul{margin:0;padding-left:18px;color:var(--ink2);font-size:14px}.cen-panel li+li{margin-top:4px}
+.cen-warn{color:var(--no)}
+.cen-score{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.cen-score small{display:block;font-weight:400;font-size:13px;color:var(--mute)}
+.cen-score p{margin:0;min-width:0;font-weight:600;color:var(--ink2)}
+.cen-score b{font:800 34px/1 var(--display);letter-spacing:-.02em;white-space:nowrap}
+.cen-ms{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:14px 0 12px}
+.cen-m{display:grid;grid-template-columns:1fr auto;gap:7px 8px;font-size:13px;color:var(--mute)}.cen-m b{color:var(--ink);font-weight:700;font-size:15px;line-height:1.2}
+/* the notch is dead centre, the bead is where the printing sits */
+.cen-m>i{grid-column:1/-1;position:relative;height:4px;border-radius:2px;background:linear-gradient(var(--ink2),var(--ink2)) 50% 0/2px 100% no-repeat,var(--s4)}
+.cen-m>i>i{position:absolute;top:50%;width:10px;height:10px;margin:-5px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--s1)}
+.cen-acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}.cen-acts .btn{flex:1 1 auto;cursor:pointer}.cen-acts .icn{width:20px;height:20px}
+@media(min-width:760px){.cen{grid-template:auto minmax(0,1fr)/minmax(0,1fr) 400px}.cen-top{grid-column:1/-1}.cen-panel{max-height:none;border-radius:24px 0 0 0;border-left:1px solid var(--line2);padding:26px 24px}}
+@media(prefers-reduced-motion:reduce){.cen,.cen-ghost.busy{animation:none}}

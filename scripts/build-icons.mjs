@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 const dir = process.argv[2]; if (!dir) throw new Error('Give the path to the Phosphor assets folder');
 // main: drawn as a thin line (l), with a solid version (f) for when something is on. ui: a bolder line, for small controls
-const MAIN = ['users-three', 'link', 'tray-arrow-down', 'floppy-disk', 'tag', 'currency-circle-dollar', 'gauge', 'arrows-clockwise', 'trash', 'export', 'clipboard-text', 'cards', 'stack-plus', 'heart', 'bell-ringing', 'cloud-check', 'cloud-slash', 'cloud-warning', 'cloud-arrow-up', 'lightning', 'image-square', 'keyboard', 'folder-star', 'receipt', 'paw-print'];
+const MAIN = ['users-three', 'link', 'tray-arrow-down', 'floppy-disk', 'tag', 'currency-circle-dollar', 'gauge', 'arrows-clockwise', 'trash', 'export', 'clipboard-text', 'cards', 'stack-plus', 'heart', 'bell-ringing', 'cloud-check', 'cloud-slash', 'cloud-warning', 'cloud-arrow-up', 'lightning', 'image-square', 'keyboard', 'folder-star', 'receipt', 'paw-print', 'frame-corners', 'camera'];
 const UI = ['x', 'caret-left', 'caret-right', 'plus', 'minus', 'dots-three', 'magnifying-glass', 'list-checks', 'grid-four', 'check'];
 const body = (name, style) => readFileSync(`${dir}/${style}/${name}${style === 'regular' ? '' : '-' + style}.svg`, 'utf8').match(/<svg[^>]*>(.*)<\/svg>/s)[1];
 const all = {

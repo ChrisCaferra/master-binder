@@ -34,3 +34,8 @@ Sets > Collections > name one (e.g. Pink Pokémon) > Create. Then tap + Add card
 and tap Add a copy in the card's sheet. Copies in a custom collection are kept apart from their sets: they don't tick off
 the card or count toward a master set, and their value shows separately on the Binder. They sync and are shared with your
 household like the rest of your collection, with no database changes needed.
+
+## Check a card's centring
+Search > Check a card's centring, or Check centring in a card's sheet. Photograph the card out of its sleeve, front then back.
+It measures the borders and gives the highest PSA grade that centring allows, using PSA's published limits. Drag a line if it
+isn't sitting where the border stops. It covers centring only, not corners, edges or surface. Photos stay on your device.
