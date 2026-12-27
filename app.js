@@ -1857,6 +1857,7 @@ async function openCard(cardId, set, details, fx, redraw) {
         <label>I paid (each)<input type="number" inputmode="decimal" step="0.01" min="0" data-paid="${esc(ok)}" value="${esc(pd?.paid ?? '')}" placeholder="AUD"></label>
         <label class="pk">Grade<select data-grade="${esc(ok)}">${GRADES.map(g => `<option ${(pd?.grade || 'Raw') === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></label>
         <label>My own price<input type="number" inputmode="decimal" step="0.01" min="0" data-ov="${esc(ok)}" value="${esc(S.priceOverride[ok] ?? '')}" placeholder="AUD" aria-label="Manual price in AUD"></label></div>`)}
+      ${actRow('cenbtn', 'frame-corners', 'Check centring', ui('caret-right'))}
       ${adding ? '' : row('collrow', 'folder-star', 'Custom collections', ins.length > 1 ? `In ${ins.length}` : esc(ins[0] || ''), collHTML(null))}
     </div>
     <div class="sgroup">
@@ -1959,6 +1960,7 @@ async function openCard(cardId, set, details, fx, redraw) {
       if (up && qty(cardId, v) === 1) { const s = $('.stage'); s.classList.remove('claim'); void s.offsetWidth; s.classList.add('claim'); $('#pchart').classList.add('claimed'); setTimeout(() => { s.classList.remove('claim'); $('#pchart')?.classList.remove('claimed'); }, 1300); }
       return;
     }
+    if (e.target.closest('#cenbtn')) { checkCentring(brief.name); return; }
     if (e.target.closest('#wantbtn')) {
       const off = !!S.want[cardId];
       if (off) { const was = S.want[cardId]; delete S.want[cardId]; toast('Removed from your want list', () => { S.want[cardId] = was; save(); if (!sheet.hidden && openCard.current === cardId) paint(); }); }
@@ -2050,7 +2052,7 @@ function sawCard(id, d) {
 }
 function searchIdle() {
   const seen = recentCards();
-  return `${seen.length ? `<div class="sec"><h2>Recently viewed</h2></div><div class="strip">${seen.map(c => `<button class="rc-card" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.img)}</button>`).join('')}</div>` : ''}
+  return `<div class="sgroup cen-open">${actRow('cenbtn', 'frame-corners', 'Check a card\'s centring', ui('caret-right'))}</div>${seen.length ? `<div class="sec"><h2>Recently viewed</h2></div><div class="strip">${seen.map(c => `<button class="rc-card" data-id="${esc(c.id)}" aria-label="${esc(c.name)}, details">${artImg(c.img)}</button>`).join('')}</div>` : ''}
     <div class="sec"><h2>Popular Pokémon</h2><a href="#/mons">All Pokémon</a></div><div class="mongrid sm">${popularTiles()}</div>`;
 }
 async function viewSearch(tok) {
@@ -2076,8 +2078,11 @@ async function viewSearch(tok) {
   };
   $('#sf').addEventListener('submit', e => { e.preventDefault(); run($('#sq').value.trim()); });
   let t; $('#sq').addEventListener('input', e => { clearTimeout(t); t = setTimeout(() => run(e.target.value.trim()), 450); });
-  view.addEventListener('click', e => { if (tok !== routeToken) return; const b = e.target.closest('.art,.rc-card'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
+  view.addEventListener('click', e => { if (tok !== routeToken) return; if (e.target.closest('#cenbtn')) { checkCentring(); return; } const b = e.target.closest('.art,.rc-card'); if (b) openCard(b.dataset.id, null, null, null, () => {}); });
 }
+
+// measures a card's borders from a photo (centring.js)
+const checkCentring = name => openCentring({ ui, icon, under: sheet, scanner, name });
 
 /* ---------- scan a card with the camera ---------- */
 // knows a card by its picture (scan/). If that isn't clear it reads the name and number (Tesseract, bundled in ocr/), which only loads when needed
@@ -2362,7 +2367,7 @@ function openScanner() {
   const seen = () => { if (document.hidden) stop(); else if (!stream) start(); };
   document.addEventListener('visibilitychange', seen);
   const editsAt = edits;
-  scanner = { close, back: () => { if (history.state?.scan) history.back(); else close(); }, el };
+  scanner = { close, pause: stop, resume: () => { if (!stream && !document.hidden) start(); }, back: () => { if (history.state?.scan) history.back(); else close(); }, el };
   const frame = () => {
     // map the on-screen frame onto the video picture (the video fills its box, cropped like object-fit: cover)
     const box = $s('.scanview').getBoundingClientRect(), fr = $s('.scanframe i').getBoundingClientRect();
